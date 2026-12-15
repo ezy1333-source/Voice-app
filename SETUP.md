@@ -72,7 +72,7 @@ From `app/`:
 
 Work through `TESTS.md` and write the date next to each test as it passes.
 
-## 9. Switch to your real Gmail (only after all 26 tests pass)
+## 9. Switch to your real Gmail (only after all 34 tests pass)
 
 1. Settings > Delete everything, to clear the test data. This also signs the phone out and disconnects the test Gmail.
 2. Make a second Google Cloud project, `voice-inbox`, **signed in as your real Gmail**, exactly as in step 3.

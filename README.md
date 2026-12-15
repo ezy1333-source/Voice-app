@@ -38,7 +38,7 @@ Everything runs on accounts you own: your Azure account for the server, your Ant
 
 1. `WORKPLAN.md`: what to do next, in order.
 1. `SETUP.md`: first-time setup, step by step.
-2. `TESTS.md`: the 26 tests to pass on your phone before connecting your real Gmail.
+2. `TESTS.md`: the 34 tests to pass on your phone before connecting your real Gmail.
 3. `SECURITY.md`: how the no-send rule and the other protections are enforced.
 4. `CLAUDE.md`: the rules Claude Code follows when working on this.
 
