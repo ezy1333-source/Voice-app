@@ -44,7 +44,9 @@ export class FakeMail implements MailClient {
     const lc = q.toLowerCase();
     return this.contacts.filter(c => c.name.toLowerCase().includes(lc));
   }
-  async health() { return 'connected' as const; }
+  google: 'connected' | 'turned_off' = 'connected';
+  async health() { return this.google; }
+  async turnOffGmail() { this.google = 'turned_off'; return { revokedAtGoogle: true }; }
   async forget() {}
 }
 

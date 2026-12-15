@@ -114,7 +114,7 @@ export type Usage = {
 
 export type AuditEvent = {
   id: string;
-  type: 'signin' | 'device_revoked' | 'draft_created' | 'export' | 'account_deleted' | 'ai_change' | 'spending_paused' | 'google_expired' | 'restored';
+  type: 'signin' | 'device_revoked' | 'draft_created' | 'export' | 'account_deleted' | 'ai_change' | 'spending_paused' | 'google_expired' | 'restored' | 'gmail_turned_off';
   detail: Record<string, string | number | boolean>;
   at: string;
 };

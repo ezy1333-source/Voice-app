@@ -206,6 +206,32 @@ describe('export and delete', () => {
   });
 });
 
+describe('Turn off Gmail now', () => {
+  it('turns Gmail off and the status then says so', async () => {
+    const { deps, store, mail } = makeDeps();
+    const dev = await signedInDevice(store);
+    const r = await handleApi('POST', 'gmail/off', req('POST', {}, { token: dev.accessToken }), deps);
+    expect(r).toMatchObject({ status: 200, body: { ok: true, revokedAtGoogle: true } });
+    expect(mail.google).toBe('turned_off');
+    const st = await handleApi('GET', 'status', req('GET', undefined, { token: dev.accessToken }), deps);
+    expect((st.body as any).google).toBe('turned_off');
+  });
+
+  it('tells the owner what to do if Google could not confirm', async () => {
+    const { deps, store, mail } = makeDeps();
+    mail.turnOffGmail = async () => ({ revokedAtGoogle: false });
+    const dev = await signedInDevice(store);
+    const r = await handleApi('POST', 'gmail/off', req('POST', {}, { token: dev.accessToken }), deps);
+    expect(r.body).toMatchObject({ ok: true, revokedAtGoogle: false });
+    expect((r.body as any).message).toContain('myaccount.google.com > Security > Third-party connections');
+  });
+
+  it('needs a signed-in phone', async () => {
+    const { deps } = makeDeps();
+    expect((await handleApi('POST', 'gmail/off', req('POST', {}), deps)).status).toBe(401);
+  });
+});
+
 describe('Google sign-in on the server', () => {
   function oauthDeps(idToken: Record<string, unknown>, scope = 'openid email https://www.googleapis.com/auth/gmail.compose') {
     const store = new MemoryStore();

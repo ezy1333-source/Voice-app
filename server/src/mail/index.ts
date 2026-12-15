@@ -4,15 +4,15 @@ import { log } from '../shared/log.js';
 import { KeyVaultSecrets, type Secrets } from '../shared/secrets.js';
 import type { Store } from '../shared/store.js';
 import { CosmosStore } from '../shared/store-cosmos.js';
-import { AppError, safeEqual } from '../shared/util.js';
-import { GoogleMail } from './google.js';
+import { AppError, newId, nowIso, safeEqual } from '../shared/util.js';
+import { GoogleMail, TURNED_OFF } from './google.js';
 import { makeGuardedFetch } from './guard.js';
 import { handleCallback, startUrl, type OAuthDeps } from './oauth.js';
 
 // The restricted mail service: its own Function app, its own identity, and the
 // only code with access to the Google sign-in. It offers exactly what Phase 1
 // needs: sign in, create a draft, find a draft it created (by Message-ID),
-// look up a contact, check health, forget.
+// look up a contact, check health, turn Gmail off, forget.
 
 export type MailDeps = { store: Store; secrets: Secrets; google: GoogleMail; oauth: OAuthDeps };
 
@@ -97,9 +97,18 @@ export async function handleMail(route: string, req: HttpRequest, d: MailDeps): 
         return json(200, { google: await d.google.health() });
       }
       case 'internal/forget': {
+        // Account deletion: cancel at Google too. Fails loudly if Google didn't confirm,
+        // so the api app can tell the owner to remove access by hand.
         await requireInternal(req, d);
-        await d.secrets.set(SECRET.googleRefreshToken, 'unset');
+        const r = await d.google.disconnect('unset');
+        if (!r.revokedAtGoogle) throw new AppError('google_revoke_failed', 503);
         return json(200, { ok: true });
+      }
+      case 'internal/gmail-off': {
+        await requireInternal(req, d);
+        const r = await d.google.disconnect(TURNED_OFF);
+        await d.store.addAudit({ id: newId(), type: 'gmail_turned_off', detail: { revokedAtGoogle: r.revokedAtGoogle }, at: nowIso() });
+        return json(200, { ok: true, revokedAtGoogle: r.revokedAtGoogle });
       }
       default:
         return json(404, { error: 'not_found' });
@@ -121,4 +130,5 @@ if (inFunctionsHost()) {
   reg('internal/contacts', 'POST', 'anonymous');
   reg('internal/health', 'GET', 'anonymous');
   reg('internal/forget', 'POST', 'anonymous');
+  reg('internal/gmail-off', 'POST', 'anonymous');
 }

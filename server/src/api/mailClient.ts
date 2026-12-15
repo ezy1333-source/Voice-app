@@ -11,7 +11,9 @@ export interface MailClient {
   /** Read-only: the draft this server created with that Message-ID, or null. */
   findDraft(messageId: string): Promise<DraftRef | null>;
   searchContacts(query: string): Promise<{ name: string; email: string }[]>;
-  health(): Promise<'connected' | 'expired' | 'not_connected' | 'unreachable'>;
+  health(): Promise<'connected' | 'expired' | 'not_connected' | 'turned_off' | 'unreachable'>;
+  /** "Turn off Gmail now": cancels the sign-in at Google and removes it here. */
+  turnOffGmail(): Promise<{ revokedAtGoogle: boolean }>;
   forget(): Promise<void>;
 }
 
@@ -50,6 +52,10 @@ export class HttpMailClient implements MailClient {
     } catch {
       return 'unreachable' as const;
     }
+  }
+  async turnOffGmail() {
+    const r = await this.post('internal/gmail-off', {});
+    return { revokedAtGoogle: r?.revokedAtGoogle === true };
   }
   async forget() {
     await this.post('internal/forget', {});

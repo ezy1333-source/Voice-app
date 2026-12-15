@@ -6,6 +6,7 @@ import { Alert, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 're
 import { Button } from '@/components/ui';
 import { api, ApiError, OfflineError } from '@/lib/api';
 import { afterDeleteMessage, DELETE_CONFIRM_TEXT, DELETE_CONFIRM_TITLE } from '@/lib/deleteAll';
+import { afterGmailOffMessage, gmailStatusText, GMAIL_OFF_CONFIRM_TEXT, GMAIL_OFF_CONFIRM_TITLE } from '@/lib/gmailOff';
 import { storageCipher } from '@/lib/db';
 import { DEFAULT_TZ, isValidZone, phoneZone } from '@/lib/dates';
 import { askPermission, permissionState } from '@/lib/reminders';
@@ -15,7 +16,7 @@ import { useAccount } from '@/lib/account';
 
 type Status = {
   serverTime: string;
-  google: 'connected' | 'expired' | 'not_connected' | 'unreachable';
+  google: 'connected' | 'expired' | 'not_connected' | 'turned_off' | 'unreachable';
   ai: { month: string; spentUsd: number; capUsd: number; paused: boolean };
   devices: { id: string; name: string; lastSeen: string; revoked: boolean; current: boolean }[];
 };
@@ -79,6 +80,24 @@ export default function Settings() {
     ]);
   };
 
+  const gmailOff = () => {
+    Alert.alert(GMAIL_OFF_CONFIRM_TITLE, GMAIL_OFF_CONFIRM_TEXT, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Turn off', style: 'destructive', onPress: async () => {
+          try {
+            const r = await api<{ revokedAtGoogle?: boolean; message?: string }>('gmail/off', { method: 'POST', body: {} });
+            const msg = afterGmailOffMessage(r);
+            st.setNotice({ text: msg.text, kind: msg.kind });
+          } catch (e) {
+            st.setNotice({ text: e instanceof OfflineError ? 'Turning off Gmail needs a connection.' : "Couldn't turn off Gmail. Please try again.", kind: 'warn' });
+          }
+          void load();
+        },
+      },
+    ]);
+  };
+
   const revoke = (id: string, name: string, current: boolean) => {
     Alert.alert(`Cut off ${name}?`, current ? 'This phone will be signed out and its copy erased.' : 'That phone will lose access and erase its copy the next time it connects.', [
       { text: 'Cancel', style: 'cancel' },
@@ -102,7 +121,7 @@ export default function Settings() {
         <Line label="Connection" value={st.offline ? 'Offline' : 'Online'} warn={st.offline} />
         <Line label="Waiting to send" value={String(st.outbox.length)} />
         {!!failed.length && <Line label="Failed" value={`${failed.length}: ${failed[0].lastError}`} warn />}
-        <Line label="Gmail" value={google === 'connected' ? 'Connected (drafts only)' : google === 'expired' ? 'Sign-in expired' : google === 'not_connected' ? 'Not connected' : google ? 'Not reachable' : statusErr ? 'Unknown (offline)' : 'Checking…'} warn={!!google && google !== 'connected'} />
+        <Line label="Gmail" value={gmailStatusText(google, !!statusErr)} warn={!!google && google !== 'connected'} />
         <Line label="Phone storage" value={storageCipher() ? `Encrypted (SQLCipher ${storageCipher()})` : 'Not encrypted'} warn={!storageCipher()} />
         <Line label="Reminders" value={notif === 'on' ? 'On' : 'Off'} warn={notif !== 'on'} />
         {status && <Line label="AI this month" value={`$${status.ai.spentUsd.toFixed(2)} of $${status.ai.capUsd}${status.ai.paused ? ' (paused)' : ''}`} warn={status.ai.paused} />}
@@ -111,7 +130,9 @@ export default function Settings() {
           <Button small ghost label="Sync now" onPress={() => void st.syncNow().then(load)} />
           {!!failed.length && <Button small ghost label="Retry failed" onPress={() => void st.retryFailed()} />}
           {notif !== 'on' && <Button small label="Turn on reminders" onPress={async () => { await askPermission(); void load(); }} />}
-          {google && google !== 'connected' && <Button small label="Connect Gmail" onPress={() => void account.signIn()} />}
+          {google === 'turned_off' && <Button small label="Sign in again" onPress={() => void account.signIn()} />}
+          {google && google !== 'connected' && google !== 'turned_off' && <Button small label="Connect Gmail" onPress={() => void account.signIn()} />}
+          {google === 'connected' && <Button small ghost label="Turn off Gmail now" onPress={gmailOff} />}
         </View>
       </Section>
 
@@ -140,7 +161,7 @@ export default function Settings() {
             <Button small ghost label="Cut off" onPress={() => revoke(d.id, d.name, d.current)} />
           </View>
         ))}
-        <Text style={{ color: c.mute, fontSize: 13 }}>To also block Gmail access, remove "Voice Inbox" under Security, Third-party access, in your Google Account.</Text>
+        <Text style={{ color: c.mute, fontSize: 13 }}>Cutting off a phone does not turn off Gmail. To stop Gmail access too, use "Turn off Gmail now" above.</Text>
       </Section>
 
       <Section title="Your data">

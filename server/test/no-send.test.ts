@@ -17,6 +17,48 @@ describe('restricted mail service allow-list', () => {
     expect(isAllowed('GET', 'https://people.googleapis.com/v1/otherContacts:search?query=a')?.name).toBe('search_other_contacts');
   });
 
+  it('allows cancelling the Google sign-in only at the exact revoke address, with nothing in the address', () => {
+    expect(isAllowed('POST', 'https://oauth2.googleapis.com/revoke')?.name).toBe('oauth_revoke');
+    expect(isAllowed('POST', 'https://oauth2.googleapis.com/revoke?token=abc')).toBeNull(); // token must not be in the address
+    expect(isAllowed('GET', 'https://oauth2.googleapis.com/revoke')).toBeNull();
+    expect(isAllowed('POST', 'https://oauth2.googleapis.com/revoke/')).toBeNull();
+    expect(isAllowed('POST', 'https://oauth2.googleapis.com/revoke/x')).toBeNull();
+    expect(isAllowed('POST', 'https://accounts.google.com/o/oauth2/revoke')).toBeNull();
+    expect(isAllowed('POST', 'https://oauth2.googleapis.com.evil.example/revoke')).toBeNull();
+  });
+
+  it('turning Gmail off sends exactly the allowed revoke request, then forgets the sign-in', async () => {
+    const seen: { url: string; method?: string; body?: string }[] = [];
+    const f = makeGuardedFetch(async (url, init) => {
+      seen.push({ url, method: init?.method, body: String(init?.body ?? '') });
+      return new Response('{}', { status: 200 });
+    });
+    const secrets = new MemorySecrets({ 'google-refresh-token': 'rt-secret', 'google-client-secret': 's' });
+    const g = new GoogleMail(f, secrets, new MemoryStore(), 'cid');
+    expect(await g.disconnect('turned-off')).toEqual({ revokedAtGoogle: true });
+    expect(seen).toHaveLength(1);
+    expect(isAllowed('POST', seen[0].url)?.name).toBe('oauth_revoke');
+    expect(seen[0].url).not.toContain('rt-secret');
+    expect(seen[0].body).toBe('token=rt-secret');
+    expect(secrets.values['google-refresh-token']).toBe('turned-off');
+    expect(await g.health()).toBe('turned_off');
+    await expect(g.createDraft({ toEmail: 'a@b.co', subject: 's', body: 'b' })).rejects.toMatchObject({ code: 'google_turned_off' });
+  });
+
+  it('if Google cannot be reached, the sign-in is still forgotten and the result says so', async () => {
+    const f = makeGuardedFetch(async () => { throw new Error('network down'); });
+    const secrets = new MemorySecrets({ 'google-refresh-token': 'rt-secret' });
+    const g = new GoogleMail(f, secrets, new MemoryStore(), 'cid');
+    expect(await g.disconnect('turned-off')).toEqual({ revokedAtGoogle: false });
+    expect(secrets.values['google-refresh-token']).toBe('turned-off');
+  });
+
+  it('a token Google already treats as cancelled counts as revoked', async () => {
+    const f = makeGuardedFetch(async () => new Response(JSON.stringify({ error: 'invalid_token' }), { status: 400 }));
+    const g = new GoogleMail(f, new MemorySecrets({ 'google-refresh-token': 'old' }), new MemoryStore(), 'cid');
+    expect(await g.disconnect('turned-off')).toEqual({ revokedAtGoogle: true });
+  });
+
   it('allows the read-only drafts lookup only by one exact Message-ID', () => {
     expect(isAllowed('GET', `${G}/drafts?q=rfc822msgid%3Aabc123%40voice-inbox.invalid&maxResults=1`)?.name).toBe('find_draft');
     expect(isAllowed('GET', `${G}/drafts?q=rfc822msgid:abc123@voice-inbox.invalid`)?.name).toBe('find_draft');

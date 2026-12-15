@@ -12,6 +12,9 @@ import type { MailClient } from './mailClient.js';
 
 export type ApiDeps = CaptureDeps & { pepper: () => Promise<string>; ai: SpendGuard; mail: MailClient; store: Store; exports: ExportCopies };
 
+export const GMAIL_OFF_NOT_CONFIRMED =
+  'Gmail is turned off in Voice Inbox, but Google could not confirm it. To be sure, remove Voice Inbox at myaccount.google.com > Security > Third-party connections.';
+
 export const GMAIL_NOT_DISCONNECTED =
   'Your data was deleted, but Gmail could not be disconnected. Remove Voice Inbox at myaccount.google.com > Security > Third-party connections.';
 
@@ -104,6 +107,11 @@ async function routeAuthed(method: string, route: string, req: Req, d: ApiDeps, 
   if (method === 'POST' && parts[0] === 'devices' && parts[2] === 'revoke') {
     await revokeDevice(d.store, parts[1]);
     return ok({ ok: true });
+  }
+
+  if (method === 'POST' && route === 'gmail/off') {
+    const r = await d.mail.turnOffGmail();
+    return ok(r.revokedAtGoogle ? { ok: true, revokedAtGoogle: true } : { ok: true, revokedAtGoogle: false, message: GMAIL_OFF_NOT_CONFIRMED });
   }
 
   if (method === 'GET' && route === 'export') {

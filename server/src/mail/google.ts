@@ -16,6 +16,10 @@ export const SCOPES = [
 
 export type Contact = { name: string; email: string };
 
+/** Stored in place of the Google refresh token after "Turn off Gmail now". */
+export const TURNED_OFF = 'turned-off';
+const NO_TOKEN = new Set(['', 'unset', TURNED_OFF]);
+
 /** Removes anything that could start a new header line, so names and subjects can't inject headers. */
 export const oneLine = (s: string) => s.replace(/[\r\n\u2028\u2029]+/g, ' ').trim();
 
@@ -60,7 +64,8 @@ export class GoogleMail {
   private async token(): Promise<string> {
     if (this.accessToken && this.accessToken.until > Date.now()) return this.accessToken.value;
     const refresh = await this.secrets.get(SECRET.googleRefreshToken);
-    if (!refresh) throw new AppError('google_not_connected', 409, 'Connect your Gmail in Settings first.');
+    if (refresh === TURNED_OFF) throw new AppError('google_turned_off', 409, 'Gmail is turned off. Sign in again in Settings to turn it back on.');
+    if (!refresh || NO_TOKEN.has(refresh)) throw new AppError('google_not_connected', 409, 'Connect your Gmail in Settings first.');
     const secret = await this.secrets.get(SECRET.googleClientSecret);
     if (!secret) throw new AppError('server_not_configured', 500);
     const res = await this.fetch('https://oauth2.googleapis.com/token', {
@@ -95,11 +100,12 @@ export class GoogleMail {
     return res.json() as Promise<any>;
   }
 
-  async health(): Promise<'connected' | 'expired' | 'not_connected'> {
+  async health(): Promise<'connected' | 'expired' | 'not_connected' | 'turned_off'> {
     try {
       await this.token();
       return 'connected';
     } catch (e: any) {
+      if (e?.code === 'google_turned_off') return 'turned_off';
       if (e?.code === 'google_not_connected') return 'not_connected';
       if (e?.code === 'google_signin_expired') return 'expired';
       throw e;
@@ -122,6 +128,36 @@ export class GoogleMail {
     const r = await this.call(`https://gmail.googleapis.com/gmail/v1/users/me/drafts?${q}`, { method: 'GET' });
     const d = r?.drafts?.[0];
     return d?.id ? { draftId: String(d.id), messageId: String(d.message?.id ?? '') } : null;
+  }
+
+  /**
+   * Cancels the Google sign-in at Google, then removes the stored refresh token.
+   * The token is removed even if Google can't be reached, so this app stops using
+   * Gmail either way; revokedAtGoogle says whether Google confirmed it.
+   * mark: what to leave in its place ('turned-off' for the off switch, 'unset' on account deletion).
+   */
+  async disconnect(mark: typeof TURNED_OFF | 'unset'): Promise<{ revokedAtGoogle: boolean }> {
+    const refresh = await this.secrets.get(SECRET.googleRefreshToken);
+    let revokedAtGoogle = true;
+    if (refresh && !NO_TOKEN.has(refresh)) {
+      try {
+        const res = await this.fetch('https://oauth2.googleapis.com/revoke', {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ token: refresh }).toString(),
+        });
+        // 400 invalid_token means Google already treats it as cancelled (expired or revoked before).
+        const data: any = res.ok ? {} : await res.json().catch(() => ({}));
+        revokedAtGoogle = res.ok || data?.error === 'invalid_token';
+        if (!revokedAtGoogle) log.error({ event: 'google_revoke_failed', status: String(res.status) });
+      } catch {
+        revokedAtGoogle = false;
+        log.error({ event: 'google_revoke_failed', code: 'network' });
+      }
+    }
+    await this.secrets.set(SECRET.googleRefreshToken, mark);
+    this.accessToken = null;
+    return { revokedAtGoogle };
   }
 
   async searchContacts(query: string): Promise<Contact[]> {

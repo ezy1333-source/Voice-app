@@ -9,6 +9,10 @@ import { log } from '../shared/log.js';
 // Phase 2 will add two read-only rules (list messages, get one message).
 // Any change to this list must be reviewed by the owner.
 //
+// oauth_revoke (approved by the owner, WORKPLAN.md Stage 1 fix 6): cancels
+// the Google sign-in at Google ("Turn off Gmail now"). The token goes in the
+// request body, never the address, so the address must have no query at all.
+//
 // find_draft (approved by the owner, WORKPLAN.md Stage 1 fix 3): a read-only
 // drafts lookup by one exact Message-ID, used only to avoid a duplicate draft
 // after a lost reply. Its query is checked too: only q=rfc822msgid:<id> and an
@@ -30,6 +34,7 @@ function findDraftQuery(p: URLSearchParams) {
 
 export const RULES: readonly Rule[] = Object.freeze([
   { name: 'oauth_token', method: 'POST', origin: 'https://oauth2.googleapis.com', path: '/token' },
+  { name: 'oauth_revoke', method: 'POST', origin: 'https://oauth2.googleapis.com', path: '/revoke', query: p => [...p.keys()].length === 0 },
   { name: 'create_draft', method: 'POST', origin: 'https://gmail.googleapis.com', path: '/gmail/v1/users/me/drafts' },
   { name: 'find_draft', method: 'GET', origin: 'https://gmail.googleapis.com', path: '/gmail/v1/users/me/drafts', query: findDraftQuery },
   { name: 'search_contacts', method: 'GET', origin: 'https://people.googleapis.com', path: '/v1/people:searchContacts' },
