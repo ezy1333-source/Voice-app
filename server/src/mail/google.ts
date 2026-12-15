@@ -3,7 +3,7 @@ import { log } from '../shared/log.js';
 import type { Secrets } from '../shared/secrets.js';
 import type { Store } from '../shared/store.js';
 import { AppError, newId, nowIso } from '../shared/util.js';
-import type { FetchLike } from './guard.js';
+import { type FetchLike, MESSAGE_ID_CORE } from './guard.js';
 
 // Phase 1 permissions. gmail.readonly and calendar.readonly arrive in Phase 2.
 export const SCOPES = [
@@ -24,8 +24,18 @@ function encodeHeader(s: string) {
   return /^[\x20-\x7e]*$/.test(v) ? v : `=?UTF-8?B?${Buffer.from(v, 'utf8').toString('base64')}?=`;
 }
 
-export function buildRawMessage(d: { toName?: string; toEmail?: string; subject: string; body: string }) {
+export type DraftRequest = { toName?: string; toEmail?: string; subject: string; body: string; messageId?: string };
+
+/** Accepts "<core>" or "core" and returns the core, or throws if it isn't one of ours. */
+export function messageIdCore(id: string) {
+  const core = id.replace(/^<|>$/g, '');
+  if (!MESSAGE_ID_CORE.test(core)) throw new AppError('bad_request');
+  return core;
+}
+
+export function buildRawMessage(d: DraftRequest) {
   const lines: string[] = [];
+  if (d.messageId) lines.push(`Message-ID: <${messageIdCore(d.messageId)}>`);
   if (d.toEmail) {
     const email = oneLine(d.toEmail);
     if (!/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(email)) throw new AppError('bad_recipient', 400, "That email address doesn't look right.");
@@ -96,7 +106,7 @@ export class GoogleMail {
     }
   }
 
-  async createDraft(d: { toName?: string; toEmail?: string; subject: string; body: string }) {
+  async createDraft(d: DraftRequest) {
     const raw = buildRawMessage(d);
     const r = await this.call('https://gmail.googleapis.com/gmail/v1/users/me/drafts', {
       method: 'POST',
@@ -104,6 +114,14 @@ export class GoogleMail {
       body: JSON.stringify({ message: { raw } }),
     });
     return { draftId: String(r.id), messageId: String(r.message?.id ?? '') };
+  }
+
+  /** Read-only: finds a draft by the Message-ID this server gave it. Returns null if there is none. */
+  async findDraft(messageId: string): Promise<{ draftId: string; messageId: string } | null> {
+    const q = new URLSearchParams({ q: `rfc822msgid:${messageIdCore(messageId)}`, maxResults: '1' });
+    const r = await this.call(`https://gmail.googleapis.com/gmail/v1/users/me/drafts?${q}`, { method: 'GET' });
+    const d = r?.drafts?.[0];
+    return d?.id ? { draftId: String(d.id), messageId: String(d.message?.id ?? '') } : null;
   }
 
   async searchContacts(query: string): Promise<Contact[]> {

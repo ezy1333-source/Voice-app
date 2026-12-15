@@ -22,10 +22,23 @@ export class FakeMail implements MailClient {
   drafts: any[] = [];
   contacts: { name: string; email: string }[] = [{ name: 'Dana Smith', email: 'dana@example.com' }, { name: 'Mike Brown', email: 'mike.b@example.com' }, { name: 'Mike Green', email: 'mike.g@example.com' }];
   delayMs = 0;
+  /** Simulates Gmail creating the draft but the reply never arriving. */
+  loseNextReply = false;
+  findCalls: string[] = [];
   async createDraft(d: any) {
     if (this.delayMs) await new Promise(r => setTimeout(r, this.delayMs));
     this.drafts.push(d);
-    return { draftId: `d${this.drafts.length}`, messageId: `m${this.drafts.length}` };
+    const ref = { draftId: `d${this.drafts.length}`, messageId: `m${this.drafts.length}` };
+    if (this.loseNextReply) {
+      this.loseNextReply = false;
+      throw new Error('connection dropped');
+    }
+    return ref;
+  }
+  async findDraft(messageId: string) {
+    this.findCalls.push(messageId);
+    const i = this.drafts.findIndex(x => x.messageId === messageId);
+    return i < 0 ? null : { draftId: `d${i + 1}`, messageId: `m${i + 1}` };
   }
   async searchContacts(q: string) {
     const lc = q.toLowerCase();

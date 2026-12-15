@@ -19,6 +19,12 @@ export type DraftInfo = {
   body: string;
   gmailDraftId?: string;
   gmailMessageId?: string;
+  /**
+   * Set just before asking Gmail to create the draft: the Message-ID header the
+   * server generated for it. If the reply from Gmail is lost, a retry looks for
+   * this Message-ID in Gmail drafts before creating another one.
+   */
+  creatingMessageId?: string;
 };
 
 export type Item = {

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { buildRawMessage } from '../src/mail/google.js';
+import { buildRawMessage, GoogleMail } from '../src/mail/google.js';
+import { MemorySecrets } from '../src/shared/secrets.js';
+import { MemoryStore } from '../src/shared/store.js';
 import { BlockedRequestError, isAllowed, makeGuardedFetch } from '../src/mail/guard.js';
 
 // No-send proof, check 2 of 3: the mail service refuses every request that
@@ -13,6 +15,45 @@ describe('restricted mail service allow-list', () => {
     expect(isAllowed('POST', 'https://oauth2.googleapis.com/token')?.name).toBe('oauth_token');
     expect(isAllowed('GET', 'https://people.googleapis.com/v1/people:searchContacts?query=a')?.name).toBe('search_contacts');
     expect(isAllowed('GET', 'https://people.googleapis.com/v1/otherContacts:search?query=a')?.name).toBe('search_other_contacts');
+  });
+
+  it('allows the read-only drafts lookup only by one exact Message-ID', () => {
+    expect(isAllowed('GET', `${G}/drafts?q=rfc822msgid%3Aabc123%40voice-inbox.invalid&maxResults=1`)?.name).toBe('find_draft');
+    expect(isAllowed('GET', `${G}/drafts?q=rfc822msgid:abc123@voice-inbox.invalid`)?.name).toBe('find_draft');
+  });
+
+  const refusedLookups: string[] = [
+    `${G}/drafts`, // listing all drafts
+    `${G}/drafts?maxResults=1`,
+    `${G}/drafts?q=`,
+    `${G}/drafts?q=from%3Adana%40example.com`, // any other search
+    `${G}/drafts?q=rfc822msgid%3Aabc%40x.invalid%20OR%20from%3Adana`, // search smuggled after the id
+    `${G}/drafts?q=rfc822msgid%3Aabc%40x.invalid&q=in%3Aanywhere`, // a second q
+    `${G}/drafts?q=rfc822msgid%3Aabc%40x.invalid&maxResults=500`,
+    `${G}/drafts?q=rfc822msgid%3Aabc%40x.invalid&includeSpamTrash=true`,
+    `${G}/drafts?q=rfc822msgid%3Aabc%40x.invalid&fields=drafts(message(payload))`,
+    `${G}/drafts?q=rfc822msgid%3Aabc%40x.invalid#frag`,
+    `${G}/drafts/abc?q=rfc822msgid%3Aabc%40x.invalid`, // reading one draft
+    `${G}/messages?q=rfc822msgid%3Aabc%40x.invalid`, // searching mail
+  ];
+  it.each(refusedLookups)('refuses GET %s', url => {
+    expect(isAllowed('GET', url)).toBeNull();
+  });
+  it('refuses the lookup address with any other method', () => {
+    for (const m of ['POST', 'PUT', 'DELETE', 'PATCH']) expect(isAllowed(m, `${G}/drafts?q=rfc822msgid%3Aabc%40x.invalid`)?.name ?? null).not.toBe('find_draft');
+  });
+
+  it('the drafts lookup sends exactly the allowed request', async () => {
+    const seen: { url: string; method?: string }[] = [];
+    const f = makeGuardedFetch(async (url, init) => {
+      seen.push({ url, method: init?.method });
+      if (url.includes('/token')) return new Response(JSON.stringify({ access_token: 't', expires_in: 3600 }));
+      return new Response(JSON.stringify({ drafts: [{ id: 'r1', message: { id: 'm1' } }] }));
+    });
+    const g = new GoogleMail(f, new MemorySecrets({ 'google-refresh-token': 'rt', 'google-client-secret': 's' }), new MemoryStore(), 'cid');
+    expect(await g.findDraft('<abc123@voice-inbox.invalid>')).toEqual({ draftId: 'r1', messageId: 'm1' });
+    expect(isAllowed('GET', seen[1].url)?.name).toBe('find_draft');
+    await expect(g.findDraft('abc@x.invalid OR from:dana')).rejects.toThrow();
   });
 
   const refused: [string, string][] = [
@@ -56,6 +97,11 @@ describe('draft message building', () => {
   });
   it('refuses a malformed address', () => {
     expect(() => buildRawMessage({ toEmail: 'not an email', subject: 's', body: 'b' })).toThrow();
+  });
+  it('adds the server Message-ID header and refuses anything odd in it', () => {
+    const text = Buffer.from(buildRawMessage({ toEmail: 'a@b.co', subject: 's', body: 'b', messageId: '<abc123@voice-inbox.invalid>' }), 'base64url').toString('utf8');
+    expect(text.split('\r\n')[0]).toBe('Message-ID: <abc123@voice-inbox.invalid>');
+    expect(() => buildRawMessage({ toEmail: 'a@b.co', subject: 's', body: 'b', messageId: '<x@y>\r\nBcc: spy@evil.example' })).toThrow();
   });
   it('encodes non-English subjects safely', () => {
     const text = Buffer.from(buildRawMessage({ toEmail: 'a@b.co', subject: 'שלום', body: 'x' }), 'base64url').toString('utf8');

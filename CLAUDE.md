@@ -64,4 +64,5 @@ Work through `SETUP.md` with him. Before running anything against Azure:
 - Flex Consumption limits: if Azure rejects `maximumInstanceCount: 40` or `instanceMemoryMB: 512`, use the nearest allowed value.
 - Google "Personal" audience mode with the `gmail.compose` permission. If Google refuses it, fall back to "Testing" mode with the test Gmail added as a test user, and tell Solomon that sign-in then lasts only 7 days (test 19 will fail until the app is verified or Personal mode works).
 - Expo push notifications need a Firebase (FCM) setup. They are optional (used only for "AI paused" and similar notices). Reminders are local and work without them.
+- Duplicate-draft guard (Stage 1 fix 3): confirm Gmail keeps the server's `Message-ID` header on a draft made through the API and that `drafts.list` with `q=rfc822msgid:<id>` finds it. Test it once with the test Gmail. If it does not, the retry simply creates the draft again (the old behaviour), so switch to showing "This draft may be in Gmail twice. Check Drafts."
 - The first sign-in on the phone, the encrypted database (`PRAGMA cipher_version` must return a value), and on-device speech on his phone model.

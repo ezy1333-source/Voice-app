@@ -8,12 +8,30 @@ import { log } from '../shared/log.js';
 //
 // Phase 2 will add two read-only rules (list messages, get one message).
 // Any change to this list must be reviewed by the owner.
+//
+// find_draft (approved by the owner, WORKPLAN.md Stage 1 fix 3): a read-only
+// drafts lookup by one exact Message-ID, used only to avoid a duplicate draft
+// after a lost reply. Its query is checked too: only q=rfc822msgid:<id> and an
+// optional small maxResults are allowed.
 
-type Rule = { name: string; method: 'GET' | 'POST'; origin: string; path: string };
+type Rule = { name: string; method: 'GET' | 'POST'; origin: string; path: string; query?: (p: URLSearchParams) => boolean };
+
+/** Message-IDs this server generates: letters, digits, dots, dashes and underscores, one @. */
+export const MESSAGE_ID_CORE = /^[A-Za-z0-9._-]{1,100}@[A-Za-z0-9.-]{1,100}$/;
+
+function findDraftQuery(p: URLSearchParams) {
+  const keys = [...p.keys()];
+  if (!keys.includes('q') || keys.some(k => k !== 'q' && k !== 'maxResults') || new Set(keys).size !== keys.length) return false;
+  const q = p.get('q') ?? '';
+  if (!q.startsWith('rfc822msgid:') || !MESSAGE_ID_CORE.test(q.slice('rfc822msgid:'.length))) return false;
+  const max = p.get('maxResults');
+  return max === null || /^[1-9]$/.test(max);
+}
 
 export const RULES: readonly Rule[] = Object.freeze([
   { name: 'oauth_token', method: 'POST', origin: 'https://oauth2.googleapis.com', path: '/token' },
   { name: 'create_draft', method: 'POST', origin: 'https://gmail.googleapis.com', path: '/gmail/v1/users/me/drafts' },
+  { name: 'find_draft', method: 'GET', origin: 'https://gmail.googleapis.com', path: '/gmail/v1/users/me/drafts', query: findDraftQuery },
   { name: 'search_contacts', method: 'GET', origin: 'https://people.googleapis.com', path: '/v1/people:searchContacts' },
   { name: 'search_other_contacts', method: 'GET', origin: 'https://people.googleapis.com', path: '/v1/otherContacts:search' },
 ]);
@@ -34,7 +52,12 @@ export function isAllowed(method: string, rawUrl: string): Rule | null {
     return null;
   }
   // Exact match on origin and path, so a longer path (like the draft-sending one) never matches.
-  return RULES.find(r => r.method === method.toUpperCase() && r.origin === u.origin && r.path === u.pathname && !u.username && !u.password) ?? null;
+  // A rule with a query check also needs its query to pass; the others ignore the query.
+  return (
+    RULES.find(
+      r => r.method === method.toUpperCase() && r.origin === u.origin && r.path === u.pathname && !u.username && !u.password && !u.hash && (!r.query || r.query(u.searchParams)),
+    ) ?? null
+  );
 }
 
 export function makeGuardedFetch(fetchImpl: FetchLike): FetchLike {

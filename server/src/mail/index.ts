@@ -11,7 +11,8 @@ import { handleCallback, startUrl, type OAuthDeps } from './oauth.js';
 
 // The restricted mail service: its own Function app, its own identity, and the
 // only code with access to the Google sign-in. It offers exactly what Phase 1
-// needs: sign in, create a draft, look up a contact, check health, forget.
+// needs: sign in, create a draft, find a draft it created (by Message-ID),
+// look up a contact, check health, forget.
 
 export type MailDeps = { store: Store; secrets: Secrets; google: GoogleMail; oauth: OAuthDeps };
 
@@ -76,8 +77,15 @@ export async function handleMail(route: string, req: HttpRequest, d: MailDeps): 
           toEmail: typeof b.toEmail === 'string' ? b.toEmail.slice(0, 320) : undefined,
           subject: b.subject.slice(0, 500),
           body: b.body.slice(0, 50_000),
+          messageId: typeof b.messageId === 'string' ? b.messageId : undefined,
         });
         return json(200, r);
+      }
+      case 'internal/drafts/find': {
+        await requireInternal(req, d);
+        const b: any = await req.json();
+        if (typeof b?.messageId !== 'string') throw new AppError('bad_request');
+        return json(200, { draft: await d.google.findDraft(b.messageId) });
       }
       case 'internal/contacts': {
         await requireInternal(req, d);
@@ -109,6 +117,7 @@ if (inFunctionsHost()) {
   reg('oauth/start', 'GET', 'anonymous');
   reg('oauth/callback', 'GET', 'anonymous');
   reg('internal/drafts', 'POST', 'anonymous');
+  reg('internal/drafts/find', 'POST', 'anonymous');
   reg('internal/contacts', 'POST', 'anonymous');
   reg('internal/health', 'GET', 'anonymous');
   reg('internal/forget', 'POST', 'anonymous');

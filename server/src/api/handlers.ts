@@ -150,15 +150,31 @@ export async function saveDraft(d: ApiDeps, itemId: string, deviceId: string) {
   const lock = `draft-${itemId}`;
   if (!(await d.store.tryLock(lock, 90))) throw new AppError('in_progress', 409, 'Already saving this draft.');
   try {
-    const again = await d.store.getItem(itemId); // re-read inside the lock
-    if (again?.draft?.gmailDraftId) return { item: again, alreadySaved: true };
-    const r = await d.mail.createDraft({ toName: item.draft.toName, toEmail: item.draft.toEmail, subject: item.draft.subject, body: item.draft.body });
-    const next: Item = { ...again!, draft: { ...again!.draft!, gmailDraftId: r.draftId, gmailMessageId: r.messageId } };
+    let again = await d.store.getItem(itemId); // re-read inside the lock
+    if (!again?.draft) throw new AppError('not_found', 404);
+    if (again.draft.gmailDraftId) return { item: again, alreadySaved: true };
+    // An earlier try may have created the draft in Gmail and then lost the reply.
+    // Look for it by the Message-ID that try used before creating another one.
+    let r = again.draft.creatingMessageId ? await d.mail.findDraft(again.draft.creatingMessageId) : null;
+    const recovered = !!r;
+    if (!r) {
+      let messageId = again.draft.creatingMessageId;
+      if (!messageId) {
+        // Record the Message-ID before calling Gmail, so a retry knows what to look for.
+        messageId = `<${newId()}@voice-inbox.invalid>`;
+        await d.store.putItem({ ...again, draft: { ...again.draft, creatingMessageId: messageId } });
+        again = (await d.store.getItem(itemId))!;
+      }
+      const dr = again.draft!;
+      r = await d.mail.createDraft({ toName: dr.toName, toEmail: dr.toEmail, subject: dr.subject, body: dr.body, messageId });
+    }
+    const { creatingMessageId: _c, ...draftRest } = again.draft!;
+    const next: Item = { ...again, draft: { ...draftRest, gmailDraftId: r.draftId, gmailMessageId: r.messageId } };
     const csId = `draft-${itemId}`;
     const saved = await writeItem(d.store, next, again, { changeSetId: csId, actor: 'server', deviceId, action: 'update' });
     await recordChangeSet(d.store, csId, 'Saved a Gmail draft', [itemId]);
-    await d.store.addAudit({ id: newId(), type: 'draft_created', detail: { itemId }, at: nowIso() });
-    return { item: saved, alreadySaved: false };
+    await d.store.addAudit({ id: newId(), type: 'draft_created', detail: recovered ? { itemId, recovered } : { itemId }, at: nowIso() });
+    return { item: saved, alreadySaved: recovered };
   } finally {
     await d.store.releaseLock(lock);
   }

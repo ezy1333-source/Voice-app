@@ -7,12 +7,12 @@ Gmail has no "drafts only" permission: the `gmail.compose` permission that allow
 **How it is built**
 
 - Only the "mail" server ever holds the Google sign-in. The "api" server the phone talks to has no Google access at all; it cannot even read the Google secrets in Key Vault.
-- Every request the mail server makes to Google goes through `server/src/mail/guard.ts`, which allows exactly four calls (exact address and method): refresh the sign-in, create a draft, and two contact searches. Anything else is blocked before it leaves, and redirects are refused.
+- Every request the mail server makes to Google goes through `server/src/mail/guard.ts`, which allows exactly five calls (exact address and method): refresh the sign-in, create a draft, find a draft this server created (read-only, by its exact Message-ID only, used to avoid a duplicate draft after a lost reply), and two contact searches. Anything else is blocked before it leaves, and redirects are refused.
 - The app asks Google only for: sign-in, email address, `gmail.compose`, and read-only contacts.
 
 **The three checks**
 
-1. **Code scan** (`npm run scan:no-send`): fails if any send, trash, delete or modify address, a send or full-access permission, or a Google address outside `server/src/mail/` appears anywhere in the server or app code, or if the allow-list is anything other than the four calls.
+1. **Code scan** (`npm run scan:no-send`): fails if any send, trash, delete or modify address, a send or full-access permission, or a Google address outside `server/src/mail/` appears anywhere in the server or app code, or if the allow-list is anything other than the reviewed calls.
 2. **Tests** (`server/test/no-send.test.ts`): prove the guard blocks the send address, other methods, look-alike addresses, redirects and extra paths.
 3. **Real check** (TESTS.md test 9 and 11): after using the app with the test Gmail, its Sent folder must be empty.
 

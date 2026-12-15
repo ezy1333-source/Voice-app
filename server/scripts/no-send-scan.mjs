@@ -44,7 +44,7 @@ for (const f of files) {
 // The allow-list must hold exactly the reviewed rules.
 const guard = readFileSync(join(root, 'server/src/mail/guard.ts'), 'utf8');
 const names = [...guard.matchAll(/name: '([a-z_]+)'/g)].map(m => m[1]).sort().join(',');
-const expected = ['create_draft', 'oauth_token', 'search_contacts', 'search_other_contacts'].sort().join(',');
+const expected = ['create_draft', 'find_draft', 'oauth_token', 'search_contacts', 'search_other_contacts'].sort().join(',');
 if (names !== expected) problems.push(`server/src/mail/guard.ts: allow-list changed (${names}). Review it, then update this script.`);
 
 if (problems.length) {

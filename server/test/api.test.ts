@@ -95,6 +95,48 @@ describe('Gmail drafts', () => {
     expect(mail.drafts).toHaveLength(1);
   });
 
+  const save = (deps: any, token: string) => handleApi('POST', 'drafts/draft-0000001/save', req('POST', {}, { token }), deps);
+
+  it('a lost reply from Gmail does not make a second draft on retry', async () => {
+    const { deps, mail, dev, store } = await draftSetup();
+    mail.loseNextReply = true;
+    const first = await save(deps, dev.accessToken);
+    expect(first.status).toBe(500); // the phone sees a failure and retries later
+    expect(mail.drafts).toHaveLength(1); // ...but Gmail did make the draft
+    const marker = (await store.getItem('draft-0000001'))!.draft!.creatingMessageId!;
+    expect(marker).toMatch(/^<[0-9a-f]{32}@voice-inbox\.invalid>$/);
+    expect(mail.drafts[0].messageId).toBe(marker);
+
+    const retry = await save(deps, dev.accessToken);
+    expect(retry.status).toBe(200);
+    expect(mail.drafts).toHaveLength(1); // found, not created again
+    expect(mail.findCalls).toEqual([marker]);
+    const item = (await store.getItem('draft-0000001'))!;
+    expect(item.draft).toMatchObject({ gmailDraftId: 'd1', gmailMessageId: 'm1' });
+    expect(item.draft!.creatingMessageId).toBeUndefined();
+    expect((await store.listAudit(5))[0]).toMatchObject({ type: 'draft_created', detail: { recovered: true } });
+  });
+
+  it('if the first try never reached Gmail, the retry creates the draft with the same Message-ID', async () => {
+    const { deps, mail, dev, store } = await draftSetup();
+    const real = mail.createDraft.bind(mail);
+    mail.createDraft = async () => { throw new Error('never arrived'); };
+    expect((await save(deps, dev.accessToken)).status).toBe(500);
+    expect(mail.drafts).toHaveLength(0);
+    const marker = (await store.getItem('draft-0000001'))!.draft!.creatingMessageId!;
+    mail.createDraft = real;
+    expect((await save(deps, dev.accessToken)).status).toBe(200);
+    expect(mail.drafts).toHaveLength(1);
+    expect(mail.drafts[0].messageId).toBe(marker);
+  });
+
+  it('a normal save does not look anything up in Gmail', async () => {
+    const { deps, mail, dev } = await draftSetup();
+    expect((await save(deps, dev.accessToken)).status).toBe(200);
+    expect(mail.findCalls).toHaveLength(0);
+    expect(mail.drafts).toHaveLength(1);
+  });
+
   it('refuses to save a draft with no recipient chosen', async () => {
     const { deps, store } = makeDeps();
     const dev = await signedInDevice(store);

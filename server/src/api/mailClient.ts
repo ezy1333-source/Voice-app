@@ -1,10 +1,15 @@
 import { AppError } from '../shared/util.js';
 
 // The api app reaches Gmail only through the restricted mail service, and only
-// through these four calls. It never holds a Google token.
+// through these calls. It never holds a Google token.
+
+export type DraftRequest = { toName?: string; toEmail?: string; subject: string; body: string; messageId?: string };
+export type DraftRef = { draftId: string; messageId: string };
 
 export interface MailClient {
-  createDraft(d: { toName?: string; toEmail?: string; subject: string; body: string }): Promise<{ draftId: string; messageId: string }>;
+  createDraft(d: DraftRequest): Promise<DraftRef>;
+  /** Read-only: the draft this server created with that Message-ID, or null. */
+  findDraft(messageId: string): Promise<DraftRef | null>;
   searchContacts(query: string): Promise<{ name: string; email: string }[]>;
   health(): Promise<'connected' | 'expired' | 'not_connected' | 'unreachable'>;
   forget(): Promise<void>;
@@ -27,8 +32,11 @@ export class HttpMailClient implements MailClient {
     return data;
   }
 
-  createDraft(d: { toName?: string; toEmail?: string; subject: string; body: string }) {
+  createDraft(d: DraftRequest) {
     return this.post('internal/drafts', d);
+  }
+  async findDraft(messageId: string) {
+    return ((await this.post('internal/drafts/find', { messageId })).draft ?? null) as DraftRef | null;
   }
   async searchContacts(query: string) {
     return (await this.post('internal/contacts', { query })).matches ?? [];
