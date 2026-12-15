@@ -129,19 +129,20 @@ export class CosmosStore implements Store {
   putCapture(cap: Capture) { return this.write('capture', cap.id, cap); }
 
   getUsage(month: string) { return this.read<Usage>('usage', month); }
-  async addUsage(month: string, i: number, o: number, cost: number) {
+  async addUsage(month: string, i: number, o: number, cost: number, calls = 1) {
+    // Patch "incr" is atomic in Cosmos DB, so calls at the same moment never lose each other's amounts.
     const ops: PatchOperation[] = [
       { op: 'incr', path: '/data/inputTokens', value: i },
       { op: 'incr', path: '/data/outputTokens', value: o },
       { op: 'incr', path: '/data/costUsd', value: cost },
-      { op: 'incr', path: '/data/calls', value: 1 },
+      { op: 'incr', path: '/data/calls', value: calls },
     ];
     try {
       const { resource } = await this.c.item(`usage:${month}`, 'usage').patch<Doc<Usage>>(ops);
       return resource!.data;
     } catch (e: any) {
       if (e?.code !== 404) throw e;
-      const u: Usage = { id: month, inputTokens: i, outputTokens: o, costUsd: cost, calls: 1 };
+      const u: Usage = { id: month, inputTokens: i, outputTokens: o, costUsd: cost, calls };
       try {
         await this.c.items.create<Doc<Usage>>({ id: `usage:${month}`, pk: 'usage', data: u });
         return u;
@@ -153,6 +154,19 @@ export class CosmosStore implements Store {
     }
   }
   putUsage(u: Usage) { return this.write('usage', u.id, u); }
+  async markPausedNotified(month: string) {
+    // A conditional patch: only changes the flag (never the totals), and only if it isn't set yet.
+    try {
+      await this.c.item(`usage:${month}`, 'usage').patch({
+        condition: 'FROM c WHERE NOT IS_DEFINED(c.data.pausedNotified) OR c.data.pausedNotified = false',
+        operations: [{ op: 'set', path: '/data/pausedNotified', value: true }],
+      });
+      return true;
+    } catch (e: any) {
+      if (e?.code === 412 || e?.code === 404) return false;
+      throw e;
+    }
+  }
 
   addAudit(e: AuditEvent) { return this.write('audit', e.id, e, { at: e.at, ttl: 366 * 24 * 3600 }); }
   listAudit(limit: number) { return this.query<AuditEvent>('audit', '', [], 'ORDER BY c.at DESC', limit); }

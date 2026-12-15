@@ -110,11 +110,14 @@ describe('sorting what the owner says', () => {
   });
 
   it('pauses AI work at the monthly cap and tells the owner once', async () => {
-    const { deps, store, notified } = makeDeps({ cap: 0.0005 });
+    const { deps, store, notified, ai } = makeDeps({ cap: 0.0005 });
     const month = new Date().toISOString().slice(0, 7);
     await store.putUsage({ id: month, inputTokens: 0, outputTokens: 0, costUsd: 0.0004, calls: 1 });
-    await capture(deps, 'dev1', { captureId: 'cap-00000011', text: 'one' }); // this call crosses the cap
-    expect(notified).toEqual(['spending_paused']);
+    // The worst case of this call does not fit under the cap, so it is refused before it is made.
+    await expect(capture(deps, 'dev1', { captureId: 'cap-00000011', text: 'one' })).rejects.toMatchObject({ code: 'ai_paused' });
     await expect(capture(deps, 'dev1', { captureId: 'cap-00000012', text: 'two' })).rejects.toMatchObject({ code: 'ai_paused' });
+    expect(ai.calls).toHaveLength(0);
+    expect(notified).toEqual(['spending_paused']);
+    expect((await store.getUsage(month))!.costUsd).toBeCloseTo(0.0004, 10); // reservations were given back
   });
 });

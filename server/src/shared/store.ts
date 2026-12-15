@@ -41,8 +41,11 @@ export interface Store {
   putCapture(c: Capture): Promise<void>;
 
   getUsage(month: string): Promise<Usage | null>;
-  addUsage(month: string, inputTokens: number, outputTokens: number, costUsd: number): Promise<Usage>;
+  /** Adds to the running totals in one atomic step and returns the new totals. Amounts may be negative. */
+  addUsage(month: string, inputTokens: number, outputTokens: number, costUsd: number, calls?: number): Promise<Usage>;
   putUsage(u: Usage): Promise<void>;
+  /** Marks the month's "AI paused" notice as sent. Returns true only for the one caller that set it. */
+  markPausedNotified(month: string): Promise<boolean>;
 
   addAudit(e: AuditEvent): Promise<void>;
   listAudit(limit: number): Promise<AuditEvent[]>;
@@ -125,13 +128,19 @@ export class MemoryStore implements Store {
   async putCapture(c: Capture) { this.captures.set(c.id, clone(c)); }
 
   async getUsage(month: string) { return clone(this.usage.get(month) ?? null); }
-  async addUsage(month: string, i: number, o: number, cost: number) {
+  async addUsage(month: string, i: number, o: number, cost: number, calls = 1) {
     const u = this.usage.get(month) ?? { id: month, inputTokens: 0, outputTokens: 0, costUsd: 0, calls: 0 };
-    u.inputTokens += i; u.outputTokens += o; u.costUsd += cost; u.calls += 1;
+    u.inputTokens += i; u.outputTokens += o; u.costUsd += cost; u.calls += calls;
     this.usage.set(month, u);
     return clone(u);
   }
   async putUsage(u: Usage) { this.usage.set(u.id, clone(u)); }
+  async markPausedNotified(month: string) {
+    const u = this.usage.get(month);
+    if (!u || u.pausedNotified) return false;
+    u.pausedNotified = true;
+    return true;
+  }
 
   async addAudit(e: AuditEvent) { this.audit.push(clone(e)); }
   async listAudit(limit: number) { return this.audit.slice(-limit).reverse().map(clone); }

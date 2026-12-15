@@ -58,7 +58,7 @@ The AI key is on the server only. The phone never holds an AI key or a Google to
 
 ## 5. Spending limits
 
-- Server cap: AI work stops at the monthly cap (`AI_MONTHLY_CAP_USD`, default $10) and a daily request limit. You get one notice. Dictation is kept and can be sorted after the cap is raised or next month.
+- Server cap: AI work stops at the monthly cap (`AI_MONTHLY_CAP_USD`, default $10) and a daily request limit. Before each AI call the server reserves its worst-case cost (the whole prompt counted at one token per byte, plus the full output allowance) and refuses the call if that would pass the cap; afterwards the reservation is replaced by the real cost, or given back if the call failed. So calls made at the same moment can never go over the cap. You get one notice. Dictation is kept and can be sorted after the cap is raised or next month.
 - Anthropic Console: set your own monthly limit there too.
 - Azure: monthly budget with alerts at 80% (actual) and 100% (forecast). Log storage is capped at 1 GB a day.
 

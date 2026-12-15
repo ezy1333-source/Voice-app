@@ -21,22 +21,58 @@ export class SpendGuard {
     return { month: month(), spentUsd: Math.round(spent * 100) / 100, capUsd: this.capUsd, paused: spent >= this.capUsd };
   }
 
+  /**
+   * The most a call can cost: every byte of the prompt counted as a token (a token
+   * is never smaller than a byte, so real prompts use far fewer, even in Hebrew),
+   * plus a little for message framing, plus the full output allowance.
+   */
+  static worstCaseUsd(req: { model: string; system: string; user: string; maxTokens: number }) {
+    const inputTokens = Buffer.byteLength(req.system, 'utf8') + Buffer.byteLength(req.user, 'utf8') + 100;
+    return costUsd(req.model, inputTokens, req.maxTokens);
+  }
+
   async complete(req: { model: string; system: string; user: string; maxTokens: number }): Promise<Completion> {
     const m = month();
-    const u = await this.store.getUsage(m);
-    if ((u?.costUsd ?? 0) >= this.capUsd) throw new AppError('ai_paused', 429, "This month's AI limit is reached, so sorting is paused. Your words are saved.");
-    const today = await this.store.getUsage(`day-${day()}`);
-    if ((today?.calls ?? 0) >= this.dailyCallLimit) throw new AppError('ai_daily_limit', 429, "Today's AI limit is reached. Your words are saved and will be sorted tomorrow.");
+    const d = `day-${day()}`;
+    const paused = () => new AppError('ai_paused', 429, "This month's AI limit is reached, so sorting is paused. Your words are saved.");
 
-    const out = await this.provider.complete(req);
-    const cost = costUsd(out.model, out.inputTokens, out.outputTokens);
-    const after = await this.store.addUsage(m, out.inputTokens, out.outputTokens, cost);
-    await this.store.addUsage(`day-${day()}`, out.inputTokens, out.outputTokens, cost);
-    if (after.costUsd >= this.capUsd && !after.pausedNotified) {
-      await this.store.putUsage({ ...after, pausedNotified: true });
-      await this.store.addAudit({ id: newId(), type: 'spending_paused', detail: { capUsd: this.capUsd }, at: nowIso() });
-      await this.notify('spending_paused').catch(() => {});
+    // 1. Reserve the worst-case cost first. Adding is atomic, so calls running at the
+    //    same moment each see the others' reservations and together never pass the cap.
+    const reserve = SpendGuard.worstCaseUsd(req);
+    const reserved = await this.store.addUsage(m, 0, 0, reserve, 0);
+    if (reserved.costUsd > this.capUsd) {
+      await this.store.addUsage(m, 0, 0, -reserve, 0);
+      await this.pausedOnce();
+      throw paused();
     }
+    // 2. Same for today's call count.
+    const today = await this.store.addUsage(d, 0, 0, 0, 1);
+    if (today.calls > this.dailyCallLimit) {
+      await this.store.addUsage(d, 0, 0, 0, -1);
+      await this.store.addUsage(m, 0, 0, -reserve, 0);
+      throw new AppError('ai_daily_limit', 429, "Today's AI limit is reached. Your words are saved and will be sorted tomorrow.");
+    }
+
+    // 3. Make the call, then replace the reservation with the real cost (0 if it failed).
+    let out: Completion;
+    try {
+      out = await this.provider.complete(req);
+    } catch (e) {
+      await this.store.addUsage(m, 0, 0, -reserve, 0);
+      await this.store.addUsage(d, 0, 0, 0, -1);
+      throw e;
+    }
+    const cost = costUsd(out.model, out.inputTokens, out.outputTokens);
+    const after = await this.store.addUsage(m, out.inputTokens, out.outputTokens, cost - reserve, 1);
+    await this.store.addUsage(d, out.inputTokens, out.outputTokens, cost, 0);
+    if (after.costUsd >= this.capUsd) await this.pausedOnce();
     return out;
+  }
+
+  /** Tells the owner, once a month, that AI work is paused because of the cap. */
+  private async pausedOnce() {
+    if (!(await this.store.markPausedNotified(month()))) return;
+    await this.store.addAudit({ id: newId(), type: 'spending_paused', detail: { capUsd: this.capUsd }, at: nowIso() });
+    await this.notify('spending_paused').catch(() => {});
   }
 }
