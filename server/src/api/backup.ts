@@ -15,3 +15,22 @@ export async function weeklyExport(store: Store, storageUrl: string) {
   await c.getBlockBlobClient(name).upload(body, Buffer.byteLength(body), { blobHTTPHeaders: { blobContentType: 'application/json' } });
   return { name, items: items.length };
 }
+
+/** The weekly export copies. "Delete everything" removes them too. */
+export interface ExportCopies {
+  /** Deletes every export copy. Returns how many were deleted. */
+  deleteAll(): Promise<number>;
+}
+
+export class BlobExportCopies implements ExportCopies {
+  constructor(private storageUrl: string) {}
+  async deleteAll() {
+    const c = new BlobServiceClient(this.storageUrl, new DefaultAzureCredential()).getContainerClient('exports');
+    let n = 0;
+    for await (const b of c.listBlobsFlat()) {
+      await c.deleteBlob(b.name, { deleteSnapshots: 'include' });
+      n++;
+    }
+    return n;
+  }
+}

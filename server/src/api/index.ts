@@ -5,7 +5,7 @@ import { CosmosStore } from '../shared/store-cosmos.js';
 import { AppError } from '../shared/util.js';
 import { log } from '../shared/log.js';
 import { SpendGuard } from './ai/guard.js';
-import { weeklyExport } from './backup.js';
+import { BlobExportCopies, weeklyExport } from './backup.js';
 import { AnthropicProvider } from './ai/provider.js';
 import { handleApi, type ApiDeps } from './handlers.js';
 import { HttpMailClient } from './mailClient.js';
@@ -34,8 +34,15 @@ function getDeps(): ApiDeps {
     fastModel: config.aiFastModel(),
     ownerName: config.ownerName(),
     defaultTz: config.defaultTimeZone(),
+    exports: exportCopies(),
   };
   return deps;
+}
+
+function exportCopies() {
+  const url = process.env.EXPORT_STORAGE_URL;
+  // Without a storage account there are no export copies to delete.
+  return url ? new BlobExportCopies(url) : { deleteAll: async () => 0 };
 }
 
 async function handler(req: HttpRequest) {

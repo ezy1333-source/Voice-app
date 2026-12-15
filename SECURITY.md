@@ -50,6 +50,11 @@ The AI key is on the server only. The phone never holds an AI key or a Google to
 - **Logs:** only allow-listed fields (event names, counts, error codes). No task text, email text, names, prompts or tokens. Kept 30 days.
 - **AI:** what you say goes to Anthropic's API to be sorted. Anthropic does not train on API data. It is not kept by default for the models this app uses, except that content flagged for safety review can be kept up to 2 years.
 - **Audit log:** sign-ins, phones cut off, drafts created, exports, AI changes and spending pauses are recorded (without content).
+- **Delete everything** (Settings): deletes, in this order, the weekly export copies in the `exports` storage container, the Gmail connection (the stored Google sign-in), and every record in the database, including phone passes. Then it clears this phone and signs it out. If the export copies cannot be deleted, it stops before deleting anything else, so you can try again. If Gmail cannot be disconnected, your data is still deleted and the app says so: remove Voice Inbox yourself at myaccount.google.com > Security > Third-party connections. What remains afterwards:
+  - Drafts already saved in Gmail stay in Gmail.
+  - Azure's automatic database backups expire within 2 days.
+  - Deleted export copies can be recovered in Azure for 14 days (storage soft delete), then they are gone.
+  - The audit log of events (no content) is kept, including a record of the deletion.
 
 ## 5. Spending limits
 

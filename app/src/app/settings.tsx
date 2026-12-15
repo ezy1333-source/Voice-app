@@ -4,7 +4,8 @@ import { DateTime } from 'luxon';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { Button } from '@/components/ui';
-import { api, OfflineError } from '@/lib/api';
+import { api, ApiError, OfflineError } from '@/lib/api';
+import { afterDeleteMessage, DELETE_CONFIRM_TEXT, DELETE_CONFIRM_TITLE } from '@/lib/deleteAll';
 import { storageCipher } from '@/lib/db';
 import { DEFAULT_TZ, isValidZone, phoneZone } from '@/lib/dates';
 import { askPermission, permissionState } from '@/lib/reminders';
@@ -62,15 +63,16 @@ export default function Settings() {
   };
 
   const deleteAll = () => {
-    Alert.alert('Delete everything?', 'This permanently deletes all your tasks, notes and drafts from the server and this phone, and disconnects Gmail. Export first if you want a copy.', [
+    Alert.alert(DELETE_CONFIRM_TITLE, DELETE_CONFIRM_TEXT, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete everything', style: 'destructive', onPress: async () => {
           try {
-            await api('account/delete', { method: 'POST', body: { confirm: 'DELETE MY DATA' } });
-            await account.wipeAndSignOut('Everything was deleted.');
-          } catch {
-            st.setNotice({ text: 'Delete needs a connection. Nothing was deleted.', kind: 'warn' });
+            const r = await api<{ gmailDisconnected?: boolean; message?: string }>('account/delete', { method: 'POST', body: { confirm: 'DELETE MY DATA' } });
+            await account.wipeAndSignOut(afterDeleteMessage(r));
+          } catch (e) {
+            const text = e instanceof ApiError && e.userMessage ? e.userMessage : 'Delete needs a connection. Nothing was deleted.';
+            st.setNotice({ text, kind: 'warn' });
           }
         },
       },

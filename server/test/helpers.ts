@@ -35,11 +35,23 @@ export class FakeMail implements MailClient {
   async forget() {}
 }
 
+export class FakeExports {
+  blobs = ['voice-inbox-2026-12-06.json', 'voice-inbox-2026-12-13.json'];
+  fail = false;
+  async deleteAll() {
+    if (this.fail) throw new Error('storage down');
+    const n = this.blobs.length;
+    this.blobs = [];
+    return n;
+  }
+}
+
 export function makeDeps(opts: { ai?: FakeAI; cap?: number } = {}) {
   const store = new MemoryStore();
   const ai = opts.ai ?? new FakeAI();
   const notified: string[] = [];
   const mail = new FakeMail();
+  const exports = new FakeExports();
   const deps: ApiDeps = {
     store,
     ai: new SpendGuard(store, ai, opts.cap ?? 50, 300, async e => { notified.push(e); }),
@@ -48,8 +60,9 @@ export function makeDeps(opts: { ai?: FakeAI; cap?: number } = {}) {
     fastModel: 'claude-haiku-5-5',
     ownerName: 'Solomon',
     defaultTz: 'America/New_York',
+    exports,
   };
-  return { store, ai, mail, deps, notified };
+  return { store, ai, mail, deps, notified, exports };
 }
 
 /** Creates a signed-in device the way the Google sign-in would. */

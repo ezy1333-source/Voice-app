@@ -4,12 +4,16 @@ import type { Store } from '../shared/store.js';
 import type { Device, Item } from '../shared/types.js';
 import { AppError, newId, nowIso } from '../shared/util.js';
 import type { SpendGuard } from './ai/guard.js';
+import type { ExportCopies } from './backup.js';
 import { authenticate, linkDevice, refresh, revokeDevice, setPushToken } from './auth.js';
 import { applyPending, capture, type CaptureDeps } from './capture.js';
 import { applyClientOps, recordChangeSet, undo, writeItem } from './items.js';
 import type { MailClient } from './mailClient.js';
 
-export type ApiDeps = CaptureDeps & { pepper: () => Promise<string>; ai: SpendGuard; mail: MailClient; store: Store };
+export type ApiDeps = CaptureDeps & { pepper: () => Promise<string>; ai: SpendGuard; mail: MailClient; store: Store; exports: ExportCopies };
+
+export const GMAIL_NOT_DISCONNECTED =
+  'Your data was deleted, but Gmail could not be disconnected. Remove Voice Inbox at myaccount.google.com > Security > Third-party connections.';
 
 export type Req = {
   method: string;
@@ -111,10 +115,27 @@ async function routeAuthed(method: string, route: string, req: Req, d: ApiDeps, 
   if (method === 'POST' && route === 'account/delete') {
     const b = z.object({ confirm: z.literal('DELETE MY DATA') }).parse(await req.json());
     void b;
-    await d.mail.forget().catch(() => {});
+    // 1. The weekly export copies go first. If that fails, stop before anything else
+    //    is deleted, so the phone still has its pass and can simply try again.
+    let exportsDeleted: number;
+    try {
+      exportsDeleted = await d.exports.deleteAll();
+    } catch {
+      log.error({ event: 'delete_exports_failed' });
+      throw new AppError('delete_failed', 503, 'Nothing was deleted yet. Please try again in a minute.');
+    }
+    // 2. Disconnect Gmail. A failure here is reported, never hidden.
+    let gmailDisconnected = true;
+    try {
+      await d.mail.forget();
+    } catch {
+      gmailDisconnected = false;
+      log.error({ event: 'delete_gmail_disconnect_failed' });
+    }
+    // 3. Everything in the database (the content-free audit log is kept).
     await d.store.deleteEverything();
-    await d.store.addAudit({ id: newId(), type: 'account_deleted', detail: {}, at: nowIso() });
-    return ok({ ok: true });
+    await d.store.addAudit({ id: newId(), type: 'account_deleted', detail: { exportsDeleted, gmailDisconnected }, at: nowIso() });
+    return ok(gmailDisconnected ? { ok: true, gmailDisconnected } : { ok: true, gmailDisconnected, message: GMAIL_NOT_DISCONNECTED });
   }
 
   throw new AppError('not_found', 404);

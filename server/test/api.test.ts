@@ -116,6 +116,52 @@ describe('export and delete', () => {
     expect(del.status).toBe(200);
     expect(await store.listItems()).toHaveLength(0);
   });
+
+  const deleteAll = (deps: any, token: string) => handleApi('POST', 'account/delete', req('POST', { confirm: 'DELETE MY DATA' }, { token }), deps);
+
+  it('also deletes the weekly export copies and disconnects Gmail', async () => {
+    const { deps, store, exports, mail } = makeDeps();
+    let forgot = 0;
+    mail.forget = async () => { forgot++; };
+    const dev = await signedInDevice(store);
+    const r = await deleteAll(deps, dev.accessToken);
+    expect(r).toMatchObject({ status: 200, body: { ok: true, gmailDisconnected: true } });
+    expect((r.body as any).message).toBeUndefined();
+    expect(exports.blobs).toHaveLength(0);
+    expect(forgot).toBe(1);
+    expect(await store.listDevices()).toHaveLength(0);
+    const audit = await store.listAudit(10);
+    expect(audit[0]).toMatchObject({ type: 'account_deleted', detail: { exportsDeleted: 2, gmailDisconnected: true } });
+  });
+
+  it('if Gmail cannot be disconnected, the data is still deleted and the app is told', async () => {
+    const { deps, store, mail } = makeDeps();
+    mail.forget = async () => { throw new Error('mail app down'); };
+    const dev = await signedInDevice(store);
+    await handleApi('POST', 'items/batch', req('POST', { ops: [op({ type: 'create', itemId: 'item-00000010', fields: { kind: 'task', text: 't' } })] }, { token: dev.accessToken }), deps);
+    const r = await deleteAll(deps, dev.accessToken);
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ ok: true, gmailDisconnected: false });
+    expect((r.body as any).message).toBe(
+      'Your data was deleted, but Gmail could not be disconnected. Remove Voice Inbox at myaccount.google.com > Security > Third-party connections.',
+    );
+    expect(await store.listItems()).toHaveLength(0);
+    expect((await store.listAudit(10))[0]).toMatchObject({ type: 'account_deleted', detail: { gmailDisconnected: false } });
+  });
+
+  it('if the export copies cannot be deleted, nothing is deleted and the phone can try again', async () => {
+    const { deps, store, exports } = makeDeps();
+    exports.fail = true;
+    const dev = await signedInDevice(store);
+    await handleApi('POST', 'items/batch', req('POST', { ops: [op({ type: 'create', itemId: 'item-00000011', fields: { kind: 'task', text: 't' } })] }, { token: dev.accessToken }), deps);
+    const r = await deleteAll(deps, dev.accessToken);
+    expect(r).toMatchObject({ status: 503, body: { error: 'delete_failed' } });
+    expect(await store.listItems()).toHaveLength(1);
+    exports.fail = false;
+    expect((await deleteAll(deps, dev.accessToken)).status).toBe(200);
+    expect(await store.listItems()).toHaveLength(0);
+    expect(exports.blobs).toHaveLength(0);
+  });
 });
 
 describe('Google sign-in on the server', () => {
