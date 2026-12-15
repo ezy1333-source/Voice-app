@@ -1,0 +1,14 @@
+{
+  "subscriptionId": "",
+  "resourceGroup": "voice-inbox",
+  "location": "eastus2",
+  "prefix": "vi",
+  "ownerEmail": "your-test-account@example.com",
+  "ownerName": "Solomon",
+  "googleClientId": "",
+  "alertEmail": "you@example.com",
+  "monthlyBudgetUsd": 25,
+  "aiMonthlyCapUsd": 10,
+  "dailyCaptureLimit": 300,
+  "defaultTimeZone": "America/New_York"
+}

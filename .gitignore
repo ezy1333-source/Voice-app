@@ -1,0 +1,16 @@
+node_modules/
+dist/
+*.zip
+*.apk
+*.aab
+.env
+.env.*
+deploy.config.json
+deploy.outputs.json
+app/.expo/
+app/web-build/
+app/android/
+*.keystore
+*.jks
+credentials.json
+google-services.json

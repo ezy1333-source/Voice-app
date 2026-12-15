@@ -1,0 +1,80 @@
+import type { Store } from '../shared/store.js';
+import type { Device } from '../shared/types.js';
+import { addSeconds, AppError, hashToken, newId, newToken, nowIso, sha256 } from '../shared/util.js';
+
+// Each phone gets its own pass: an access token (1 hour) and a refresh token
+// (30 days, replaced every time it's used). Only keyed hashes are stored.
+// Revoking a device makes both stop working at once.
+
+export const ACCESS_SECONDS = 3600;
+export const REFRESH_SECONDS = 30 * 24 * 3600;
+
+export type Tokens = { deviceId: string; accessToken: string; refreshToken: string; accessExpires: string };
+
+function issue(device: Device, pepper: string): { device: Device; tokens: Tokens } {
+  const accessToken = newToken();
+  const refreshToken = newToken();
+  const d: Device = {
+    ...device,
+    accessHash: hashToken(accessToken, pepper),
+    accessExpires: addSeconds(ACCESS_SECONDS),
+    refreshHash: hashToken(refreshToken, pepper),
+    refreshExpires: addSeconds(REFRESH_SECONDS),
+    lastSeen: nowIso(),
+  };
+  return { device: d, tokens: { deviceId: d.id, accessToken, refreshToken, accessExpires: d.accessExpires } };
+}
+
+/** Trades the one-time link code from the Google sign-in for a new device pass. */
+export async function linkDevice(store: Store, pepper: string, code: string, deviceName: string, appNonce: string): Promise<Tokens> {
+  if (!code) throw new AppError('bad_request');
+  const rec = await store.getLink(sha256(code));
+  if (!rec || rec.kind !== 'code' || rec.used || rec.expiresAt < nowIso()) throw new AppError('link_expired', 401, 'That sign-in expired. Please try again.');
+  // The code must come back to the same app session that started the sign-in.
+  if (rec.appNonce !== appNonce) throw new AppError('link_expired', 401, 'That sign-in expired. Please try again.');
+  await store.putLink({ ...rec, used: true });
+  const base: Device = {
+    id: newId(),
+    name: deviceName.replace(/[^\p{L}\p{N} '._-]/gu, '').slice(0, 60) || 'Phone',
+    accessHash: '',
+    accessExpires: '',
+    refreshHash: '',
+    refreshExpires: '',
+    createdAt: nowIso(),
+    lastSeen: nowIso(),
+    revoked: false,
+  };
+  const { device, tokens } = issue(base, pepper);
+  await store.putDevice(device);
+  return tokens;
+}
+
+export async function refresh(store: Store, pepper: string, refreshToken: string): Promise<Tokens> {
+  const d = await store.findDeviceByRefreshHash(hashToken(refreshToken || '-', pepper));
+  if (!d) throw new AppError('unauthorized', 401);
+  if (d.revoked) throw new AppError('device_revoked', 401);
+  if (d.refreshExpires < nowIso()) throw new AppError('signin_expired', 401, 'Please sign in again.');
+  const { device, tokens } = issue(d, pepper);
+  await store.putDevice(device);
+  return tokens;
+}
+
+export async function authenticate(store: Store, pepper: string, authHeader: string | null): Promise<Device> {
+  const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : '';
+  if (!token) throw new AppError('unauthorized', 401);
+  const d = await store.findDeviceByAccessHash(hashToken(token, pepper));
+  if (!d) throw new AppError('unauthorized', 401);
+  if (d.revoked) throw new AppError('device_revoked', 401);
+  if (d.accessExpires < nowIso()) throw new AppError('token_expired', 401);
+  // Note when the phone last checked in, at most once a minute.
+  if (Date.parse(d.lastSeen) < Date.now() - 60_000) await store.putDevice({ ...d, lastSeen: nowIso() });
+  return d;
+}
+
+export async function revokeDevice(store: Store, id: string) {
+  const d = await store.getDevice(id);
+  if (!d) throw new AppError('not_found', 404);
+  // The token hashes are kept so the phone is told "revoked" (and erases its copy), not just "unauthorized".
+  await store.putDevice({ ...d, revoked: true, pushToken: undefined });
+  await store.addAudit({ id: newId(), type: 'device_revoked', detail: { deviceId: id }, at: nowIso() });
+}
