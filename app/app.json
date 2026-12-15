@@ -55,7 +55,29 @@
       [
         "expo-notifications",
         {}
-      ]
+      ],
+      [
+        "expo-widgets",
+        {
+          "enableAndroid": true,
+          "widgets": [
+            {
+              "name": "DictateWidget",
+              "displayName": "Dictate",
+              "description": "One tap to start dictating a task.",
+              "android": {
+                "targetCellWidth": 1,
+                "targetCellHeight": 1,
+                "minWidth": 72,
+                "minHeight": 72,
+                "resizeMode": "both",
+                "initialLayout": "./src/widgets/DictateWidget.tsx"
+              }
+            }
+          ]
+        }
+      ],
+      "./plugins/withDictateShortcut"
     ],
     "experiments": {
       "typedRoutes": true

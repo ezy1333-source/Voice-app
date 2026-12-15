@@ -1,9 +1,10 @@
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
 import { Link, useLocalSearchParams } from 'expo-router';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { DraftCard, NoteCard, TaskRow } from '@/components/items';
 import { Button, MicGlyph } from '@/components/ui';
+import { onListenRequest, takeListen } from '@/lib/listenRequest';
 import { config } from '@/lib/config';
 import { addDays, greeting, todayIn } from '@/lib/dates';
 import { counts, priorities } from '@/lib/merge';
@@ -67,6 +68,22 @@ export default function Home() {
     st.setNotice(null);
     ExpoSpeechRecognitionModule.start({ lang: 'en-US', interimResults: true, continuous: true, addsPunctuation: true, requiresOnDeviceRecognition: true });
   };
+
+  // Opened from the widget or the "Dictate" shortcut: start listening, once per tap.
+  const onMicRef = useRef(onMic);
+  onMicRef.current = onMic;
+  const listeningRef = useRef(listening);
+  listeningRef.current = listening;
+  useEffect(() => {
+    const check = () => {
+      if (!takeListen()) return;
+      setTab('home');
+      setTyping(false);
+      if (!listeningRef.current) void onMicRef.current();
+    };
+    check();
+    return onListenRequest(check);
+  }, []);
 
   /* ---------- lists ---------- */
   const view = useMemo(() => {

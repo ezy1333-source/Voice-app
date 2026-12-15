@@ -1,3 +1,4 @@
+import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
 import { router, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -6,12 +7,15 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '@/components/ui';
 import { AccountProvider, useAccount } from '@/lib/account';
+import { isCaptureUrl, requestListen } from '@/lib/listenRequest';
 import { LockGate } from '@/lib/lock';
 import { ACTIONS } from '@/lib/reminders';
 import { StoreProvider, useStore } from '@/lib/store';
 import { useTheme } from '@/lib/theme';
+import '@/widgets/register';
 
 export default function RootLayout() {
+  useCaptureLinks();
   return (
     <SafeAreaProvider>
       <AccountProvider>
@@ -44,12 +48,26 @@ function Gate() {
         <ReminderActions />
         <Stack screenOptions={{ headerStyle: { backgroundColor: c.bg }, headerTintColor: c.ink, headerShadowVisible: false, contentStyle: { backgroundColor: c.bg } }}>
           <Stack.Screen name="index" options={{ headerShown: false }} />
+          <Stack.Screen name="capture" options={{ headerShown: false, animation: 'none' }} />
           <Stack.Screen name="review" options={{ title: 'Needs a look' }} />
           <Stack.Screen name="settings" options={{ title: 'Settings and status' }} />
         </Stack>
       </StoreProvider>
     </LockGate>
   );
+}
+
+/**
+ * voiceinbox://capture from the widget or the "Dictate" shortcut. Caught here,
+ * above the app lock, so a tap while the app is locked is not lost; the home
+ * screen starts listening once it is unlocked and open.
+ */
+function useCaptureLinks() {
+  useEffect(() => {
+    void Linking.getInitialURL().then(u => { if (isCaptureUrl(u)) requestListen(); }).catch(() => {});
+    const sub = Linking.addEventListener('url', e => { if (isCaptureUrl(e.url)) requestListen(); });
+    return () => sub.remove();
+  }, []);
 }
 
 /** Handles the buttons on reminder notifications: Done, Snooze 15 min, Reschedule. */
