@@ -56,5 +56,5 @@ export type EditableFields = {
 export type Op = { opId: string; changeSetId: string; type: 'create' | 'update' | 'delete'; itemId: string; fields?: EditableFields };
 
 export type OutboxEntry =
-  | { id: string; kind: 'capture'; body: { captureId: string; text: string; timeZone: string }; createdAt: string; attempts: number; lastError?: string }
+  | { id: string; kind: 'capture'; body: { captureId: string; text: string; timeZone: string; lang?: string }; createdAt: string; attempts: number; lastError?: string }
   | { id: string; kind: 'op'; body: Op; createdAt: string; attempts: number; lastError?: string };

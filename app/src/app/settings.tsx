@@ -9,6 +9,8 @@ import { afterDeleteMessage, DELETE_CONFIRM_TEXT, DELETE_CONFIRM_TITLE } from '@
 import { afterGmailOffMessage, gmailStatusText, GMAIL_OFF_CONFIRM_TEXT, GMAIL_OFF_CONFIRM_TITLE } from '@/lib/gmailOff';
 import { storageCipher } from '@/lib/db';
 import { DEFAULT_TZ, isValidZone, phoneZone } from '@/lib/dates';
+import { LANGS, langStatus, statusText, type LangKey, type SupportedLocales } from '@/lib/languages';
+import { ExpoSpeechRecognitionModule } from 'expo-speech-recognition';
 import { askPermission, permissionState } from '@/lib/reminders';
 import { useStore } from '@/lib/store';
 import { useTheme } from '@/lib/theme';
@@ -32,6 +34,29 @@ export default function Settings() {
   const [statusErr, setStatusErr] = useState('');
   const [notif, setNotif] = useState<'on' | 'ask' | 'off'>('ask');
   const [zoneText, setZoneText] = useState(tz);
+  const [locales, setLocales] = useState<SupportedLocales | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const loadLocales = useCallback(async () => {
+    try { setLocales(await ExpoSpeechRecognitionModule.getSupportedLocales({})); } catch { setLocales(null); }
+  }, []);
+  useEffect(() => { void loadLocales(); }, [loadLocales]);
+
+  // Asks Android to download a language for offline dictation (Android 13 and newer).
+  const download = async (k: LangKey) => {
+    setDownloading(true);
+    try {
+      const r = await ExpoSpeechRecognitionModule.androidTriggerOfflineModelDownload({ locale: langStatus(k, locales).locale });
+      const msg = r.status === 'download_success' ? `${LANGS[k].label} is downloaded. You can dictate in it offline now.`
+        : r.status === 'download_scheduled' ? `${LANGS[k].label} will download soon (Android may wait for Wi-Fi). Check back here later.`
+        : 'Android opened its download screen. Follow it, then come back here.';
+      st.setNotice({ text: msg, kind: 'ok' });
+    } catch {
+      st.setNotice({ text: `This phone can't download ${LANGS[k].label} from here. In Android Settings, search for "offline speech recognition" and add it there.`, kind: 'warn' });
+    } finally {
+      setDownloading(false);
+      void loadLocales();
+    }
+  };
 
   const load = useCallback(async () => {
     setNotif(await permissionState());
@@ -134,6 +159,21 @@ export default function Settings() {
           {google && google !== 'connected' && google !== 'turned_off' && <Button small label="Connect Gmail" onPress={() => void account.signIn()} />}
           {google === 'connected' && <Button small ghost label="Turn off Gmail now" onPress={gmailOff} />}
         </View>
+      </Section>
+
+      <Section title="Dictation language">
+        <Text style={{ color: c.mute }}>Speech is turned into text on this phone, never sent to an outside service. Hold the red mic button to switch language. Yiddish on its own isn't supported by Android, but Yiddish words inside English or Hebrew are understood.</Text>
+        {(Object.keys(LANGS) as LangKey[]).map(k => {
+          const ls = langStatus(k, locales);
+          const chosen = st.settings.speechLang === k;
+          return (
+            <View key={k} style={s.row}>
+              <Text style={{ color: c.ink, flex: 1, fontSize: 15 }}>{LANGS[k].label}{chosen ? ' (in use)' : ''}{'\n'}<Text style={{ color: ls.status === 'missing' ? c.red : c.mute, fontSize: 13 }}>{statusText(ls.status)}</Text></Text>
+              {!chosen && ls.status !== 'missing' && <Button small ghost label="Use" onPress={() => void st.saveSettings({ speechLang: k })} />}
+              {(ls.status === 'download' || ls.status === 'unknown') && <Button small ghost label={downloading ? 'Asking…' : 'Download for offline'} disabled={downloading} onPress={() => void download(k)} />}
+            </View>
+          );
+        })}
       </Section>
 
       <Section title="Time zone">

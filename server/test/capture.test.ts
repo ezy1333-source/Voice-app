@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { capture, localToUtc } from '../src/api/capture.js';
 import { handleApi } from '../src/api/handlers.js';
 import { undo } from '../src/api/items.js';
+import { spokenIn } from '../src/api/ai/sorting.js';
 import { FakeAI, makeDeps, req, signedInDevice } from './helpers.js';
 
 const answer = (actions: unknown[]) => () => JSON.stringify({ actions });
@@ -119,5 +120,28 @@ describe('sorting what the owner says', () => {
     expect(ai.calls).toHaveLength(0);
     expect(notified).toEqual(['spending_paused']);
     expect((await store.getUsage(month))!.costUsd).toBeCloseTo(0.0004, 10); // reservations were given back
+  });
+});
+
+describe('languages', () => {
+  it('tells the AI which language the phone heard, and keeps Hebrew text as said', async () => {
+    const ai = new FakeAI(() => JSON.stringify({ actions: [{ type: 'create_task', text: 'להתקשר לרב לגבי השיעור', due: null }] }));
+    const { deps } = makeDeps({ ai });
+    const r = await capture(deps, 'dev1', { captureId: 'cap-lang-00001', text: 'להתקשר לרב לגבי השיעור', timeZone: 'America/New_York', lang: 'iw-IL' });
+    expect(r.created[0].text).toBe('להתקשר לרב לגבי השיעור');
+    expect(ai.calls[0].user).toContain('SPOKEN_IN: Hebrew');
+    expect(ai.calls[0].system).toContain('English mixed with Hebrew and Yiddish');
+  });
+
+  it('works without a language, and refuses a strange one', async () => {
+    const ai = new FakeAI(() => JSON.stringify({ actions: [{ type: 'create_task', text: 'Buy wine for shabbos', due: null }] }));
+    const { deps } = makeDeps({ ai });
+    await capture(deps, 'dev1', { captureId: 'cap-lang-00002', text: 'buy wine for shabbos', timeZone: 'America/New_York' });
+    expect(ai.calls[0].user).toContain('SPOKEN_IN: English (not stated)');
+    await expect(capture(deps, 'dev1', { captureId: 'cap-lang-00003', text: 'x', lang: 'he IL; drop' } as any)).rejects.toThrow();
+  });
+
+  it('names the languages plainly', () => {
+    expect(['he-IL', 'iw-IL', 'iw', 'en-US', 'en_GB', 'yi'].map(spokenIn)).toEqual(['Hebrew', 'Hebrew', 'Hebrew', 'English', 'English', 'Yiddish']);
   });
 });

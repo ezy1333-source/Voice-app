@@ -3,6 +3,7 @@ import { DateTime } from 'luxon';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { addDays, localToUtc, niceDate, niceTime, nextMonday, todayIn } from '@/lib/dates';
+import { dirStyle } from '@/lib/languages';
 import { describeRepeat } from '@/lib/recurrence';
 import { useStore } from '@/lib/store';
 import { useTheme } from '@/lib/theme';
@@ -50,7 +51,7 @@ export function TaskRow({ it, highlight }: { it: Item; highlight?: boolean }) {
           {it.status === 'done' && <Text style={{ color: c.onInk, fontSize: 14, fontWeight: '700' }}>✓</Text>}
         </Pressable>
         <Pressable style={{ flex: 1 }} onPress={() => setOpen(o => !o)} accessibilityHint="Shows date and reminder choices">
-          <Text style={[s.txt, { color: it.status === 'done' ? c.mute : c.ink }, it.status === 'done' && { textDecorationLine: 'line-through' }]}>{it.text}</Text>
+          <Text style={[s.txt, { color: it.status === 'done' ? c.mute : c.ink }, it.status === 'done' && { textDecorationLine: 'line-through' }, dirStyle(it.text)]}>{it.text}</Text>
           <View style={s.meta}>
             {!!it.remindAt && <Tag text={`⏰ ${niceDate(DateTime.fromISO(it.remindAt).setZone(tz).toISODate()!, tz)} ${niceTime(it.remindAt, tz)}`} />}
             {!!it.repeat && <Tag text={`↻ ${describeRepeat(it.repeat).replace(/^Repeats /, '')}`} />}
@@ -101,7 +102,7 @@ export function DraftCard({ it }: { it: Item }) {
       <View style={s.cardTop}>
         <View style={{ flex: 1 }}>
           <Text style={{ fontSize: 14, color: c.mute }}>To: {d.toEmail ? `${d.toName} (${d.toEmail})` : `${d.toName}, address not chosen`}</Text>
-          <Text style={{ fontSize: 16, fontWeight: '600', color: c.ink }}>{d.subject}</Text>
+          <Text style={[{ fontSize: 16, fontWeight: '600', color: c.ink }, dirStyle(d.subject)]}>{d.subject}</Text>
         </View>
         <Delete onPress={() => void update(it.id, { status: 'deleted' }, 'Deleted the draft')} />
       </View>
@@ -116,7 +117,7 @@ export function DraftCard({ it }: { it: Item }) {
         </View>
       )}
       {!d.toEmail && !d.candidates?.length && <Text style={{ color: c.red, fontSize: 14 }}>{it.review?.reason ?? 'No address found. Add it in Gmail after saving, or say the email address.'}</Text>}
-      <Text selectable style={[s.body, { color: c.ink, backgroundColor: c.paper, borderColor: c.line }]}>{d.body}</Text>
+      <Text selectable style={[s.body, { color: c.ink, backgroundColor: c.paper, borderColor: c.line }, dirStyle(d.body)]}>{d.body}</Text>
       <View style={s.acts}>
         {saved ? (
           <Text style={{ color: c.ok, fontWeight: '600', fontSize: 14 }}>In your Gmail drafts, not sent</Text>
@@ -136,7 +137,7 @@ export function NoteCard({ it }: { it: Item }) {
   return (
     <View style={[s.card, { borderBottomColor: c.line }]}>
       <View style={s.cardTop}>
-        <Text selectable style={[s.txt, { flex: 1, color: c.ink }]}>{it.text}</Text>
+        <Text selectable style={[s.txt, { flex: 1, color: c.ink }, dirStyle(it.text)]}>{it.text}</Text>
         <Delete onPress={() => void update(it.id, { status: 'deleted' }, 'Deleted the note')} />
       </View>
       <View style={s.meta}>

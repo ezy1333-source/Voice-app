@@ -22,6 +22,8 @@ export const CaptureBody = z.object({
   captureId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
   text: z.string().trim().min(1).max(4000),
   timeZone: z.string().max(64).optional(),
+  /** Dictation language the phone used, e.g. en-US or he-IL (Android may say iw-IL). */
+  lang: z.string().regex(/^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*$/).max(20).optional(),
 });
 
 export type CaptureResult = {
@@ -86,7 +88,7 @@ export async function capture(d: CaptureDeps, deviceId: string, raw: unknown): P
   if (!(await d.store.tryLock(lock, 120))) throw new AppError('in_progress', 409);
   try {
     await d.store.putCapture({ id: body.captureId, createdItemIds: [], updatedItemIds: [], message: 'processing', at: nowIso() });
-    return await process(d, deviceId, body.captureId, body.text, tz);
+    return await process(d, deviceId, body.captureId, body.text, tz, body.lang);
   } catch (e) {
     // Mark it failed so the phone's retry of the same capture is processed again.
     await d.store.putCapture({ id: body.captureId, createdItemIds: [], updatedItemIds: [], message: 'failed', at: nowIso() });
@@ -109,7 +111,7 @@ async function replay(store: Store, c: { id: string; createdItemIds: string[]; u
   };
 }
 
-async function process(d: CaptureDeps, deviceId: string, captureId: string, text: string, tz: string): Promise<CaptureResult> {
+async function process(d: CaptureDeps, deviceId: string, captureId: string, text: string, tz: string, lang?: string): Promise<CaptureResult> {
   const now = DateTime.now().setZone(tz);
   const all = await d.store.listItems();
   const open = all.filter(i => i.kind === 'task' && i.status === 'open').sort((a, b) => (a.due ?? '9').localeCompare(b.due ?? '9')).slice(0, 150);
@@ -124,7 +126,7 @@ async function process(d: CaptureDeps, deviceId: string, captureId: string, text
   const out = await d.ai.complete({
     model: d.fastModel,
     system: systemPrompt(d.ownerName),
-    user: buildUserPrompt({ todayLocal: now.toISODate()!, weekday: now.toFormat('cccc'), timeZone: tz, text, openTasks }),
+    user: buildUserPrompt({ todayLocal: now.toISODate()!, weekday: now.toFormat('cccc'), timeZone: tz, text, openTasks, lang }),
     maxTokens: 3000,
   });
   const parsed = parseSortResult(out.text);

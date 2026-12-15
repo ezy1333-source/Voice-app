@@ -12,8 +12,9 @@ export type SyncResult = { offline: boolean; outcomes: CaptureOutcome[]; failed:
 
 const MAX_ATTEMPTS = 8;
 
-export async function queueCapture(captureId: string, text: string, timeZone: string) {
-  await addOutbox({ id: captureId, kind: 'capture', body: { captureId, text, timeZone }, createdAt: new Date().toISOString(), attempts: 0 });
+export async function queueCapture(captureId: string, text: string, timeZone: string, lang?: string) {
+  const body = lang ? { captureId, text, timeZone, lang } : { captureId, text, timeZone };
+  await addOutbox({ id: captureId, kind: 'capture', body, createdAt: new Date().toISOString(), attempts: 0 });
 }
 export async function queueOp(op: Op) {
   await addOutbox({ id: op.opId, kind: 'op', body: op, createdAt: new Date().toISOString(), attempts: 0 });

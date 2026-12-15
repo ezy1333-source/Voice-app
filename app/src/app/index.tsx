@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { DraftCard, NoteCard, TaskRow } from '@/components/items';
 import { Button, MicGlyph } from '@/components/ui';
+import { dirStyle, LANGS, langStatus, otherLang, type SupportedLocales } from '@/lib/languages';
 import { onListenRequest, takeListen } from '@/lib/listenRequest';
 import { config } from '@/lib/config';
 import { addDays, greeting, todayIn } from '@/lib/dates';
@@ -25,6 +26,13 @@ export default function Home() {
   const [partial, setPartial] = useState('');
   const [listening, setListening] = useState(false);
   const textRef = useRef('');
+  // The dictation language code used for the words in the box (unset when typed).
+  const spokenLang = useRef<string | undefined>(undefined);
+  const [locales, setLocales] = useState<SupportedLocales | null>(null);
+  useEffect(() => {
+    ExpoSpeechRecognitionModule.getSupportedLocales({}).then(setLocales).catch(() => setLocales(null));
+  }, []);
+  const lang = st.settings.speechLang;
   const userStopped = useRef(false);
   const tz = st.settings.timeZone;
   const today = todayIn(tz);
@@ -33,9 +41,11 @@ export default function Home() {
   const send = async (raw?: string) => {
     const t = (raw ?? textRef.current).trim();
     if (!t) return;
+    const usedLang = spokenLang.current;
+    spokenLang.current = undefined;
     setBox('');
     setTyping(false);
-    await st.capture(t);
+    await st.capture(t, usedLang);
   };
 
   /* ---------- talking: speech is turned into text on the phone only ---------- */
@@ -46,7 +56,8 @@ export default function Home() {
     else setPartial(t);
   });
   useSpeechRecognitionEvent('error', e => {
-    if (e.error === 'not-allowed') st.setNotice({ text: 'The microphone is off for Voice Inbox, or offline English speech is not installed. You can type instead.', kind: 'warn' });
+    if (e.error === 'not-allowed') st.setNotice({ text: `The microphone is off for Voice Inbox, or offline ${LANGS[lang].label} speech is not installed (see Settings). You can type instead.`, kind: 'warn' });
+    else if (e.error === 'language-not-supported') st.setNotice({ text: `This phone can't take ${LANGS[lang].label} dictation offline yet. Download it in Settings, or hold the mic to switch language.`, kind: 'warn' });
     else if (e.error !== 'no-speech' && e.error !== 'aborted') st.setNotice({ text: 'The microphone stopped. Your words so far are kept.', kind: 'warn' });
   });
   useSpeechRecognitionEvent('end', () => {
@@ -59,14 +70,33 @@ export default function Home() {
   const onMic = async () => {
     if (listening) { userStopped.current = true; ExpoSpeechRecognitionModule.stop(); return; }
     if (!ExpoSpeechRecognitionModule.supportsOnDeviceRecognition()) {
-      st.setNotice({ text: "This phone can't turn speech into text without sending it online, so voice is off. Type instead, or install offline English speech in Android settings.", kind: 'warn' });
+      st.setNotice({ text: "This phone can't turn speech into text without sending it online, so voice is off. Type instead, or install offline speech in Android settings.", kind: 'warn' });
       setTyping(true);
       return;
     }
     const perm = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
     if (!perm.granted) { st.setNotice({ text: 'Voice Inbox needs the microphone. You can type instead.', kind: 'warn' }); setTyping(true); return; }
+    const ls = langStatus(lang, locales);
+    if (ls.status === 'missing') {
+      st.setNotice({ text: `This phone can't take ${LANGS[lang].label} dictation. Hold the mic to switch language.`, kind: 'warn' });
+      return;
+    }
     st.setNotice(null);
-    ExpoSpeechRecognitionModule.start({ lang: 'en-US', interimResults: true, continuous: true, addsPunctuation: true, requiresOnDeviceRecognition: true });
+    spokenLang.current = ls.locale;
+    // Always on the phone only (requiresOnDeviceRecognition): nothing is sent to an outside speech service.
+    ExpoSpeechRecognitionModule.start({ lang: ls.locale, interimResults: true, continuous: true, addsPunctuation: true, requiresOnDeviceRecognition: true });
+  };
+
+  // Long-press the mic: switch between English and Hebrew.
+  const onMicLong = () => {
+    if (listening) { st.setNotice({ text: 'Tap to stop first, then hold to switch language.' }); return; }
+    const next = otherLang(lang);
+    if (langStatus(next, locales).status === 'missing') {
+      st.setNotice({ text: `This phone can't take ${LANGS[next].label} dictation.`, kind: 'warn' });
+      return;
+    }
+    void st.saveSettings({ speechLang: next });
+    st.setNotice({ text: `Now listening in ${LANGS[next].label}.`, kind: 'ok' });
   };
 
   // Opened from the widget or the "Dictate" shortcut: start listening, once per tap.
@@ -126,23 +156,28 @@ export default function Home() {
           {/* The one big button */}
           <View style={[s.pad, { backgroundColor: c.panel }]}>
             <View style={s.micRow}>
-              <Pressable onPress={onMic} accessibilityRole="button" accessibilityLabel={listening ? 'Stop talking' : 'Start talking'}
+              <Pressable onPress={onMic} onLongPress={onMicLong} delayLongPress={500} accessibilityRole="button"
+                accessibilityLabel={listening ? 'Stop talking' : `Start talking in ${LANGS[lang].label}`}
+                accessibilityHint="Touch and hold to switch between English and Hebrew"
+                accessibilityActions={[{ name: 'longpress', label: 'Switch language' }]}
+                onAccessibilityAction={e => { if (e.nativeEvent.actionName === 'longpress') onMicLong(); }}
                 style={({ pressed }) => [s.mic, { backgroundColor: c.red, transform: [{ scale: pressed ? 0.96 : 1 }] }, listening && { borderWidth: 8, borderColor: c.ink }]}>
                 <MicGlyph color="#ffffff" />
               </Pressable>
               <View style={{ flex: 1 }}>
                 <Text style={[s.micTitle, { color: c.ink }]}>{listening ? 'Listening… tap when done' : 'Tap to talk'}</Text>
+                <Text style={{ color: c.ink, fontSize: 14, fontWeight: '600' }}>{LANGS[lang].short}{listening ? '' : '  ·  hold to switch'}</Text>
                 <Text style={{ color: c.mute, fontSize: 14 }}>Add, change or finish anything. Ask for a reminder or an email draft.</Text>
               </View>
             </View>
-            {!!partial && <Text style={{ color: c.mute, fontSize: 18, fontStyle: 'italic' }}>{partial}</Text>}
+            {!!partial && <Text style={[{ color: c.mute, fontSize: 18, fontStyle: 'italic' }, dirStyle(partial)]}>{partial}</Text>}
             {typing || text ? (
               <>
                 <TextInput value={text} onChangeText={setBox} multiline autoFocus={typing} placeholder="Type what you'd say…" placeholderTextColor={c.mute}
-                  style={[s.box, { color: c.ink, backgroundColor: c.paper, borderColor: c.line }]} />
+                  style={[s.box, { color: c.ink, backgroundColor: c.paper, borderColor: c.line }, dirStyle(text)]} />
                 <View style={s.row}>
                   <Button label="Send" disabled={!text.trim()} onPress={() => void send()} />
-                  <Button ghost label="Clear" onPress={() => { setBox(''); setTyping(false); }} />
+                  <Button ghost label="Clear" onPress={() => { setBox(''); setTyping(false); spokenLang.current = undefined; }} />
                 </View>
               </>
             ) : (
@@ -163,7 +198,7 @@ export default function Home() {
                 <View style={[s.card, { borderColor: c.line }]}>
                   <Text style={[s.h2, { color: c.mute, marginTop: 0 }]}>Waiting to be sorted</Text>
                   {waiting.map(w => (
-                    <Text key={w.id} style={{ color: c.ink, fontSize: 15 }} numberOfLines={2}>
+                    <Text key={w.id} style={[{ color: c.ink, fontSize: 15 }, dirStyle(w.kind === 'capture' ? w.body.text : '')]} numberOfLines={2}>
                       “{w.kind === 'capture' ? w.body.text : ''}”{w.lastError ? `  ·  ${w.lastError}` : st.offline ? '  ·  waiting for a connection' : ''}
                     </Text>
                   ))}

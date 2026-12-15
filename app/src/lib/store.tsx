@@ -4,6 +4,7 @@ import { AppState } from 'react-native';
 import { api, ApiError, OfflineError, RevokedError, SignedOutError } from './api';
 import { DEFAULT_TZ, isValidZone } from './dates';
 import { getItem, getMeta, listOutbox, loadItems, saveItems, setMeta, updateOutbox } from './db';
+import { isLangKey, type LangKey } from './languages';
 import { applyFields, nextRepeat } from './merge';
 import { nextOccurrence } from './recurrence';
 import { rescheduleReminders } from './reminders';
@@ -13,7 +14,7 @@ import type { EditableFields, Item, OutboxEntry } from './types';
 export type Notice = { text: string; kind?: 'ok' | 'warn' } | null;
 type Pending = { id: string; label: string; count: number } | null;
 type UndoInfo = { changeSetId: string; label: string } | null;
-export type Settings = { timeZone: string; showReminderText: boolean };
+export type Settings = { timeZone: string; showReminderText: boolean; speechLang: LangKey };
 
 type Store = {
   items: Item[];
@@ -26,7 +27,7 @@ type Store = {
   syncing: boolean;
   lastSync: string | null;
   setNotice: (n: Notice) => void;
-  capture: (text: string) => Promise<void>;
+  capture: (text: string, lang?: string) => Promise<void>;
   update: (id: string, fields: EditableFields, label: string) => Promise<void>;
   updateMany: (ids: string[], fields: EditableFields, label: string) => Promise<void>;
   create: (kind: Item['kind'], text: string) => Promise<void>;
@@ -45,7 +46,7 @@ const uuid = () => Crypto.randomUUID().replace(/-/g, '');
 export function StoreProvider({ children, onRevoked, onSignedOut }: { children: ReactNode; onRevoked: () => void; onSignedOut: () => void }) {
   const [items, setItems] = useState<Item[]>([]);
   const [outbox, setOutbox] = useState<OutboxEntry[]>([]);
-  const [settings, setSettings] = useState<Settings>({ timeZone: DEFAULT_TZ, showReminderText: false });
+  const [settings, setSettings] = useState<Settings>({ timeZone: DEFAULT_TZ, showReminderText: false, speechLang: 'en' });
   const [notice, setNotice] = useState<Notice>(null);
   const [pendingBulk, setPendingBulk] = useState<Pending>(null);
   const [undoInfo, setUndoInfo] = useState<UndoInfo>(null);
@@ -93,7 +94,8 @@ export function StoreProvider({ children, onRevoked, onSignedOut }: { children: 
   useEffect(() => {
     (async () => {
       const tz = await getMeta('timeZone');
-      const st = { timeZone: tz && isValidZone(tz) ? tz : DEFAULT_TZ, showReminderText: (await getMeta('showReminderText')) === '1' };
+      const lang = await getMeta('speechLang');
+      const st: Settings = { timeZone: tz && isValidZone(tz) ? tz : DEFAULT_TZ, showReminderText: (await getMeta('showReminderText')) === '1', speechLang: isLangKey(lang) ? lang : 'en' };
       settingsRef.current = st;
       setSettings(st);
       await reload();
@@ -104,8 +106,9 @@ export function StoreProvider({ children, onRevoked, onSignedOut }: { children: 
     return () => { clearInterval(t); sub.remove(); };
   }, [reload, syncNow]);
 
-  const capture = useCallback(async (text: string) => {
-    await queueCapture(uuid(), text.trim(), settingsRef.current.timeZone);
+  /** lang: the dictation language code the phone used (e.g. he-IL), if spoken. */
+  const capture = useCallback(async (text: string, lang?: string) => {
+    await queueCapture(uuid(), text.trim(), settingsRef.current.timeZone, lang);
     setNotice({ text: 'Sorting…' });
     await reload();
     await syncNow();
@@ -217,6 +220,7 @@ export function StoreProvider({ children, onRevoked, onSignedOut }: { children: 
     setSettings(next);
     await setMeta('timeZone', next.timeZone);
     await setMeta('showReminderText', next.showReminderText ? '1' : '0');
+    await setMeta('speechLang', next.speechLang);
     await reload();
   }, [reload]);
 
