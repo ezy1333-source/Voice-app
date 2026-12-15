@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Store } from '../shared/store.js';
 import type { Change, Item } from '../shared/types.js';
+import { isValidRepeat, nextOccurrence } from '../shared/recurrence.js';
 import { AppError, newId, nowIso } from '../shared/util.js';
 
 // Every change to an item goes through writeItem, which stamps a version and a
@@ -11,6 +12,7 @@ type Ctx = { changeSetId: string; actor: Change['actor']; deviceId?: string; opI
 
 export async function writeItem(store: Store, next: Item, prev: Item | null, ctx: Ctx): Promise<Item> {
   const item: Item = { ...next, version: (prev?.version ?? 0) + 1, seq: await store.nextSeq(), updatedAt: nowIso() };
+  if (item.repeat && item.kind !== 'task') delete item.repeat;
   await store.putItem(item);
   await store.putChange({
     id: ctx.opId ?? newId(),
@@ -23,7 +25,25 @@ export async function writeItem(store: Store, next: Item, prev: Item | null, ctx
     deviceId: ctx.deviceId,
     at: nowIso(),
   });
+  if (item.repeat && item.status === 'done' && prev?.status !== 'done') await createNextRepeat(store, item, ctx);
   return item;
+}
+
+/**
+ * A repeating task was just finished: make the next one. The phone makes the same
+ * task (same id) when it can, so an existing one is left alone.
+ */
+async function createNextRepeat(store: Store, done: Item, ctx: Ctx) {
+  const n = nextOccurrence(done);
+  if (!n) return;
+  // Already there (the phone made it). If it was removed by an undo, bring it back.
+  const existing = await store.getItem(n.id);
+  if (existing && existing.status !== 'deleted') return;
+  const now = nowIso();
+  const { doneAt: _d, review: _r, captureId: _c, remindAt: _ra, remindTz: _rt, ...rest } = done;
+  const next: Item = { ...rest, id: n.id, status: 'open', due: n.due, createdAt: existing?.createdAt ?? now, updatedAt: now, version: existing?.version ?? 0, seq: existing?.seq ?? 0 };
+  if (n.remindAt) { next.remindAt = n.remindAt; next.remindTz = n.remindTz; }
+  await writeItem(store, next, existing, { changeSetId: ctx.changeSetId, actor: 'server', deviceId: ctx.deviceId, action: existing ? 'update' : 'create' });
 }
 
 export async function recordChangeSet(store: Store, id: string, label: string, itemIds: string[]) {
@@ -51,6 +71,7 @@ const Editable = z.object({
   remindAt: iso.nullable().optional(),
   remindTz: z.string().max(64).nullable().optional(),
   review: z.null().optional(), // the phone can only clear a review, never set one
+  repeat: z.custom<NonNullable<Item['repeat']>>(isValidRepeat, 'bad_repeat').nullable().optional(),
   draft: z
     .object({ toName: z.string().max(120).optional(), toEmail: z.string().email().max(320).nullable().optional(), subject: z.string().max(200).optional(), body: z.string().max(50_000).optional() })
     .optional(),
@@ -73,6 +94,8 @@ function applyFields(base: Item, f: z.infer<typeof Editable>): Item {
     else if (f[k] !== undefined) (out as any)[k] = f[k];
   }
   if (f.review === null) delete out.review;
+  if (f.repeat === null) delete out.repeat;
+  else if (f.repeat !== undefined) out.repeat = f.repeat;
   if (f.status === 'done' && base.status !== 'done') out.doneAt = nowIso();
   if (f.status === 'open') delete out.doneAt;
   if (f.draft) {

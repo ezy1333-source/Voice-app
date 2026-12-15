@@ -2,6 +2,9 @@
 // deployment (Voice Inbox is a one-person app) and carries a workspace so
 // personal, family and work items never mix.
 
+import type { Repeat } from './recurrence.js';
+export type { Repeat } from './recurrence.js';
+
 export type Workspace = 'personal' | 'family' | 'work';
 export type Kind = 'task' | 'note' | 'draft';
 export type Status = 'open' | 'done' | 'deleted';
@@ -38,6 +41,7 @@ export type Item = {
   due?: string; // YYYY-MM-DD in the owner's time zone
   remindAt?: string; // UTC ISO instant
   remindTz?: string; // IANA zone the reminder was set in
+  repeat?: Repeat; // tasks only: finishing one creates the next
   review?: Review;
   draft?: DraftInfo;
   source: 'voice' | 'manual';

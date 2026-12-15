@@ -4,7 +4,8 @@ import { AppState } from 'react-native';
 import { api, ApiError, OfflineError, RevokedError, SignedOutError } from './api';
 import { DEFAULT_TZ, isValidZone } from './dates';
 import { getItem, getMeta, listOutbox, loadItems, saveItems, setMeta, updateOutbox } from './db';
-import { applyFields } from './merge';
+import { applyFields, nextRepeat } from './merge';
+import { nextOccurrence } from './recurrence';
 import { rescheduleReminders } from './reminders';
 import { queueCapture, queueOp, syncAll, type CaptureOutcome } from './sync';
 import type { EditableFields, Item, OutboxEntry } from './types';
@@ -119,7 +120,18 @@ export function StoreProvider({ children, onRevoked, onSignedOut }: { children: 
       if (!cur) continue;
       const f = typeof fields === 'function' ? fields(cur) : fields;
       await queueOp({ opId: uuid(), changeSetId, type, itemId: id, fields: type === 'delete' ? undefined : f });
-      changed.push({ ...applyFields(cur, type === 'delete' ? { status: 'deleted' } : f, now), pending: true });
+      const after: Item = { ...applyFields(cur, type === 'delete' ? { status: 'deleted' } : f, now), pending: true };
+      changed.push(after);
+      // Finished a repeating task: make the next one now, even offline.
+      if (cur.status !== 'done' && after.status === 'done') {
+        const at = new Date();
+        const id2 = after.repeat ? nextOccurrence(after, at)?.id : undefined;
+        const nx = id2 ? nextRepeat(after, await getItem(id2), at) : null;
+        if (nx) {
+          await queueOp({ opId: uuid(), changeSetId, type: 'create', itemId: nx.item.id, fields: nx.fields });
+          changed.push(nx.item);
+        }
+      }
     }
     await saveItems(changed);
     setUndoInfo({ changeSetId, label });

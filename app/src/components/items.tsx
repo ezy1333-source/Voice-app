@@ -3,6 +3,7 @@ import { DateTime } from 'luxon';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { addDays, localToUtc, niceDate, niceTime, nextMonday, todayIn } from '@/lib/dates';
+import { describeRepeat } from '@/lib/recurrence';
 import { useStore } from '@/lib/store';
 import { useTheme } from '@/lib/theme';
 import type { Item } from '@/lib/types';
@@ -52,6 +53,7 @@ export function TaskRow({ it, highlight }: { it: Item; highlight?: boolean }) {
           <Text style={[s.txt, { color: it.status === 'done' ? c.mute : c.ink }, it.status === 'done' && { textDecorationLine: 'line-through' }]}>{it.text}</Text>
           <View style={s.meta}>
             {!!it.remindAt && <Tag text={`⏰ ${niceDate(DateTime.fromISO(it.remindAt).setZone(tz).toISODate()!, tz)} ${niceTime(it.remindAt, tz)}`} />}
+            {!!it.repeat && <Tag text={`↻ ${describeRepeat(it.repeat).replace(/^Repeats /, '')}`} />}
             {!!it.who && <Tag text={it.who} />}
             {!!it.project && <Tag text={it.project} />}
             {it.workspace !== 'personal' && <Tag text={it.workspace === 'family' ? 'Family' : 'Work'} outline />}
@@ -80,6 +82,7 @@ export function TaskRow({ it, highlight }: { it: Item; highlight?: boolean }) {
             <Button small ghost label="Tomorrow 9 am" onPress={() => setRemind(localToUtc(addDays(today, 1), 9, 0, tz))} />
             {!!it.due && it.due >= today && <Button small ghost label={`${niceDate(it.due, tz)} 9 am`} onPress={() => setRemind(localToUtc(it.due!, 9, 0, tz))} />}
             {!!it.remindAt && <Button small ghost label="No reminder" onPress={() => setRemind(null)} />}
+            {!!it.repeat && <Button small ghost label="Stop repeating" onPress={() => { void update(it.id, { repeat: null }, 'Stopped repeating'); setOpen(false); }} />}
           </View>
         </View>
       )}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { localToUtc } from './dates';
-import { applyFields, counts, mergeFromServer, priorities, upcomingReminders } from './merge';
+import { applyFields, counts, mergeFromServer, priorities, upcomingReminders, nextRepeat } from './merge';
 import type { Item } from './types';
 
 const item = (o: Partial<Item>): Item => ({
@@ -64,5 +64,36 @@ describe('reminders', () => {
   it('keeps 2 pm at 2 pm across the daylight saving change', () => {
     expect(localToUtc('2027-03-12', 14, 0, 'America/New_York')).toBe('2027-03-12T19:00:00.000Z');
     expect(localToUtc('2027-03-15', 14, 0, 'America/New_York')).toBe('2027-03-15T18:00:00.000Z');
+  });
+});
+
+describe('repeating tasks on the phone', () => {
+  const NY = 'America/New_York';
+  const repeat = { every: 'week' as const, days: [1, 4], tz: NY, seriesId: 'series-0001' };
+  const now = new Date('2026-12-16T17:00:00Z'); // Wednesday noon in New York
+  const done = item({ id: 'series-0001', text: 'Gym', due: '2026-12-14', remindAt: '2026-12-14T23:30:00Z', remindTz: NY, repeat, status: 'done', who: 'Coach' });
+
+  it('makes the next task with the same id the server would use, reminder at the same clock time', () => {
+    const n = nextRepeat(done, null, now)!;
+    expect(n.item).toMatchObject({ id: 'series-0001-r20261217', status: 'open', due: '2026-12-17', text: 'Gym', who: 'Coach', repeat, pending: true });
+    expect(n.item.remindAt).toBe('2026-12-17T23:30:00.000Z'); // 6:30 pm in New York
+    expect(n.fields).toMatchObject({ kind: 'task', text: 'Gym', due: '2026-12-17', repeat, remindTz: NY });
+    expect(n.item.doneAt).toBeUndefined();
+  });
+
+  it('does nothing when the next task is already there, or the task does not repeat', () => {
+    const n = nextRepeat(done, null, now)!;
+    expect(nextRepeat(done, n.item, now)).toBeNull();
+    expect(nextRepeat({ ...done, repeat: undefined }, null, now)).toBeNull();
+    expect(nextRepeat({ ...done, status: 'open' }, null, now)).toBeNull();
+  });
+
+  it('brings back a next task that an undo removed', () => {
+    const n = nextRepeat(done, null, now)!;
+    expect(nextRepeat(done, { ...n.item, status: 'deleted', version: 3 }, now)!.item.version).toBe(3);
+  });
+
+  it('"Stop repeating" removes the rule', () => {
+    expect(applyFields(item({ repeat }), { repeat: null }, 'x').repeat).toBeUndefined();
   });
 });

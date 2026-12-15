@@ -1,4 +1,6 @@
 // Mirrors the server's records (server/src/shared/types.ts).
+import type { Repeat } from './recurrence';
+export type { Repeat };
 
 export type Workspace = 'personal' | 'family' | 'work';
 export type Kind = 'task' | 'note' | 'draft';
@@ -15,6 +17,7 @@ export type Item = {
   due?: string;
   remindAt?: string;
   remindTz?: string;
+  repeat?: Repeat;
   review?: { reason: string; fields: string[] };
   draft?: {
     toName: string;
@@ -45,6 +48,7 @@ export type EditableFields = {
   due?: string | null;
   remindAt?: string | null;
   remindTz?: string | null;
+  repeat?: Repeat | null;
   review?: null;
   draft?: { toName?: string; toEmail?: string | null; subject?: string; body?: string };
 };

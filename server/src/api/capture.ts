@@ -5,7 +5,8 @@ import type { Store } from '../shared/store.js';
 import type { Item, PendingChangeSet, Review, Workspace } from '../shared/types.js';
 import { addSeconds, AppError, newId, nowIso } from '../shared/util.js';
 import type { SpendGuard } from './ai/guard.js';
-import { buildUserPrompt, parseSortResult, systemPrompt, type Action, type OpenTask } from './ai/sorting.js';
+import { buildUserPrompt, parseSortResult, systemPrompt, type Action, type AiRepeat, type OpenTask } from './ai/sorting.js';
+import { completeRepeat, firstOnOrAfter, isValidRepeat, type Repeat } from '../shared/recurrence.js';
 import { recordChangeSet, writeItem } from './items.js';
 import type { MailClient } from './mailClient.js';
 
@@ -39,6 +40,27 @@ function zoneOrDefault(tz: string | undefined, fallback: string) {
 export function localToUtc(local: string, tz: string): string | null {
   const dt = DateTime.fromISO(local, { zone: tz });
   return dt.isValid ? dt.toUTC().toISO() : null;
+}
+
+/**
+ * Turns the AI's repeat into a stored rule and makes sure the task's first date
+ * (and its reminder, at the same clock time) falls on a day that fits the rule.
+ */
+export function applyRepeat(it: Item, r: AiRepeat, tz: string, todayLocal: string) {
+  const seriesId = it.repeat?.seriesId ?? it.id;
+  const rule: Repeat = completeRepeat({ every: r.every, days: r.days, monthDay: r.month_day, month: r.month, tz, seriesId }, it.due ?? todayLocal);
+  if (!isValidRepeat(rule)) return;
+  it.repeat = rule;
+  const first = firstOnOrAfter(rule, it.due ?? todayLocal);
+  if (first !== it.due) {
+    if (it.remindAt) {
+      const local = DateTime.fromISO(it.remindAt).setZone(it.remindTz ?? tz);
+      const moved = DateTime.fromISO(`${first}T${local.toFormat('HH:mm')}`, { zone: tz });
+      it.remindAt = moved.toUTC().toISO()!;
+      it.remindTz = tz;
+    }
+    it.due = first;
+  }
 }
 
 const reviewFrom = (unclear: string[] | undefined): Review | undefined => {
@@ -130,6 +152,7 @@ async function process(d: CaptureDeps, deviceId: string, captureId: string, text
         }
         if (a.who) it.who = a.who;
         if (a.project) it.project = a.project;
+        if (a.repeat) applyRepeat(it, a.repeat, tz, now.toISODate()!);
         const r = reviewFrom(a.unclear);
         if (r) it.review = r;
         created.push(it);
@@ -157,6 +180,14 @@ async function process(d: CaptureDeps, deviceId: string, captureId: string, text
           const utc = a.remind_at ? localToUtc(a.remind_at, tz) : null;
           ch.remindAt = utc ?? undefined;
           ch.remindTz = utc ? tz : undefined;
+        }
+        if (a.repeat === null) ch.repeat = undefined;
+        else if (a.repeat) {
+          const cur = open.find(o => o.id === a.id)!;
+          const tmp: Item = { ...cur, ...ch } as Item;
+          for (const [k, v] of Object.entries(ch)) if (v === undefined) delete (tmp as any)[k];
+          applyRepeat(tmp, a.repeat, tz, now.toISODate()!);
+          Object.assign(ch, { repeat: tmp.repeat, due: tmp.due, remindAt: tmp.remindAt, remindTz: tmp.remindTz });
         }
         edits.push({ itemId: a.id, changes: ch, label: 'changed' });
         break;

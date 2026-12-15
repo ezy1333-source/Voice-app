@@ -1,3 +1,4 @@
+import { nextOccurrence } from './recurrence';
 import type { EditableFields, Item } from './types';
 
 // Pure functions (no phone APIs) so they can be tested on their own.
@@ -18,6 +19,8 @@ export function applyFields(base: Item, f: EditableFields, nowIso: string): Item
     else if (f[k] !== undefined) out[k] = f[k] as string;
   }
   if (f.review === null) delete out.review;
+  if (f.repeat === null) delete out.repeat;
+  else if (f.repeat !== undefined) out.repeat = f.repeat;
   if (f.draft) {
     const d = { ...(out.draft ?? { toName: '', subject: '', body: '' }) };
     if (f.draft.toName !== undefined) d.toName = f.draft.toName;
@@ -76,4 +79,29 @@ export function upcomingReminders(items: Item[], nowMs: number, limit = 60): Ite
     .filter(i => i.kind === 'task' && i.status === 'open' && i.remindAt && Date.parse(i.remindAt) > nowMs)
     .sort((a, b) => Date.parse(a.remindAt!) - Date.parse(b.remindAt!))
     .slice(0, limit);
+}
+
+/**
+ * A repeating task was just marked done: the next task in the series, made the
+ * same way the server makes it (same id), so it is never created twice.
+ * Returns null when there is nothing to make (no repeat, or it already exists).
+ */
+export function nextRepeat(done: Item, existing: Item | null | undefined, now: Date): { item: Item; fields: EditableFields } | null {
+  if (done.kind !== 'task' || !done.repeat || done.status !== 'done') return null;
+  const n = nextOccurrence(done, now);
+  if (!n || (existing && existing.status !== 'deleted')) return null;
+  const fields: EditableFields = { kind: 'task', text: done.text, workspace: done.workspace, due: n.due, repeat: done.repeat };
+  if (done.who) fields.who = done.who;
+  if (done.project) fields.project = done.project;
+  if (n.remindAt) { fields.remindAt = n.remindAt; fields.remindTz = n.remindTz; }
+  const iso = now.toISOString();
+  const item: Item = {
+    id: n.id, kind: 'task', text: done.text, status: 'open', workspace: done.workspace, source: done.source,
+    due: n.due, repeat: done.repeat, createdAt: existing?.createdAt ?? iso, updatedAt: iso,
+    version: existing?.version ?? 0, seq: existing?.seq ?? 0, pending: true,
+  };
+  if (done.who) item.who = done.who;
+  if (done.project) item.project = done.project;
+  if (n.remindAt) { item.remindAt = n.remindAt; item.remindTz = n.remindTz; }
+  return { item, fields };
 }
