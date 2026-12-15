@@ -84,6 +84,8 @@ export type Device = {
   createdAt: string;
   lastSeen: string;
   revoked: boolean;
+  /** Version stamp filled in when the device is read; never stored. Writes only succeed if it still matches. */
+  etag?: string;
 };
 
 export type Capture = {

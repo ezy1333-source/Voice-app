@@ -78,11 +78,43 @@ export class CosmosStore implements Store {
     try { await this.c.item(`pending:${id}`, 'pending').delete(); } catch (e: any) { if (e?.code !== 404) throw e; }
   }
 
-  getDevice(id: string) { return this.read<Device>('device', id); }
-  async findDeviceByAccessHash(h: string) { return (await this.query<Device>('device', 'c.accessHash = @h', [{ name: '@h', value: h }]))[0] ?? null; }
-  async findDeviceByRefreshHash(h: string) { return (await this.query<Device>('device', 'c.refreshHash = @h', [{ name: '@h', value: h }]))[0] ?? null; }
-  putDevice(d: Device) { return this.write('device', d.id, d, { accessHash: d.accessHash, refreshHash: d.refreshHash }); }
-  listDevices() { return this.query<Device>('device'); }
+  // Devices carry Cosmos's _etag so that writes can be conditional (If-Match).
+  // This stops a token renewal from overwriting a "revoked" made at the same moment.
+  private deviceFromDoc(r: Doc<Device> & { _etag?: string }): Device { return { ...r.data, etag: r._etag }; }
+  private deviceDoc(d: Device): Doc<Device> {
+    const { etag: _e, ...data } = d;
+    return { id: `device:${d.id}`, pk: 'device', data, accessHash: d.accessHash, refreshHash: d.refreshHash };
+  }
+  private async queryDevices(where = '', params: { name: string; value: any }[] = []): Promise<Device[]> {
+    const q = `SELECT * FROM c WHERE c.pk = 'device' ${where ? 'AND ' + where : ''}`;
+    const { resources } = await this.c.items
+      .query<Doc<Device> & { _etag?: string }>({ query: q, parameters: params }, { partitionKey: 'device' })
+      .fetchAll();
+    return resources.map(r => this.deviceFromDoc(r));
+  }
+  async getDevice(id: string) {
+    try {
+      const { resource } = await this.c.item(`device:${id}`, 'device').read<Doc<Device> & { _etag?: string }>();
+      return resource ? this.deviceFromDoc(resource) : null;
+    } catch (e: any) {
+      if (e?.code === 404) return null;
+      throw e;
+    }
+  }
+  async findDeviceByAccessHash(h: string) { return (await this.queryDevices('c.accessHash = @h', [{ name: '@h', value: h }]))[0] ?? null; }
+  async findDeviceByRefreshHash(h: string) { return (await this.queryDevices('c.refreshHash = @h', [{ name: '@h', value: h }]))[0] ?? null; }
+  async createDevice(d: Device) { await this.c.items.create<Doc<Device>>(this.deviceDoc(d)); }
+  async replaceDevice(d: Device) {
+    if (!d.etag) return false;
+    try {
+      await this.c.item(`device:${d.id}`, 'device').replace(this.deviceDoc(d), { accessCondition: { type: 'IfMatch', condition: d.etag } });
+      return true;
+    } catch (e: any) {
+      if (e?.code === 412 || e?.code === 404) return false; // changed (or removed) since it was read
+      throw e;
+    }
+  }
+  listDevices() { return this.queryDevices(); }
 
   async createCapture(cap: Capture) {
     try {

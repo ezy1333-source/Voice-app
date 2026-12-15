@@ -26,7 +26,13 @@ export interface Store {
   getDevice(id: string): Promise<Device | null>;
   findDeviceByAccessHash(hash: string): Promise<Device | null>;
   findDeviceByRefreshHash(hash: string): Promise<Device | null>;
-  putDevice(d: Device): Promise<void>;
+  /** Saves a new device. Fails if one with that id already exists. */
+  createDevice(d: Device): Promise<void>;
+  /**
+   * Saves a device only if nobody changed it since it was read (d.etag must match).
+   * Returns false on a conflict; the caller re-reads and decides again.
+   */
+  replaceDevice(d: Device): Promise<boolean>;
   listDevices(): Promise<Device[]>;
 
   /** Creates the capture only if no capture with that id exists. Returns false if it already existed. */
@@ -60,7 +66,8 @@ export class MemoryStore implements Store {
   changes = new Map<string, Change>();
   changeSets = new Map<string, ChangeSet>();
   pending = new Map<string, PendingChangeSet>();
-  devices = new Map<string, Device>();
+  devices = new Map<string, { d: Device; v: number }>();
+  private deviceVersion = 0;
   captures = new Map<string, Capture>();
   usage = new Map<string, Usage>();
   audit: AuditEvent[] = [];
@@ -89,11 +96,25 @@ export class MemoryStore implements Store {
   async putPending(p: PendingChangeSet) { this.pending.set(p.id, clone(p)); }
   async deletePending(id: string) { this.pending.delete(id); }
 
-  async getDevice(id: string) { return clone(this.devices.get(id) ?? null); }
-  async findDeviceByAccessHash(h: string) { return clone([...this.devices.values()].find(d => d.accessHash === h) ?? null); }
-  async findDeviceByRefreshHash(h: string) { return clone([...this.devices.values()].find(d => d.refreshHash === h) ?? null); }
-  async putDevice(d: Device) { this.devices.set(d.id, clone(d)); }
-  async listDevices() { return [...this.devices.values()].map(clone); }
+  private readDevice(e: { d: Device; v: number } | undefined): Device | null {
+    return e ? { ...clone(e.d), etag: String(e.v) } : null;
+  }
+  async getDevice(id: string) { return this.readDevice(this.devices.get(id)); }
+  async findDeviceByAccessHash(h: string) { return this.readDevice([...this.devices.values()].find(e => e.d.accessHash === h)); }
+  async findDeviceByRefreshHash(h: string) { return this.readDevice([...this.devices.values()].find(e => e.d.refreshHash === h)); }
+  async createDevice(d: Device) {
+    if (this.devices.has(d.id)) throw Object.assign(new Error('conflict'), { code: 409 });
+    const { etag: _e, ...data } = d;
+    this.devices.set(d.id, { d: clone(data), v: ++this.deviceVersion });
+  }
+  async replaceDevice(d: Device) {
+    const cur = this.devices.get(d.id);
+    if (!cur || d.etag === undefined || String(cur.v) !== d.etag) return false;
+    const { etag: _e, ...data } = d;
+    this.devices.set(d.id, { d: clone(data), v: ++this.deviceVersion });
+    return true;
+  }
+  async listDevices() { return [...this.devices.values()].map(e => this.readDevice(e)!); }
 
   async createCapture(c: Capture) {
     if (this.captures.has(c.id)) return false;

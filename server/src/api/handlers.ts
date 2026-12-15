@@ -4,7 +4,7 @@ import type { Store } from '../shared/store.js';
 import type { Device, Item } from '../shared/types.js';
 import { AppError, newId, nowIso } from '../shared/util.js';
 import type { SpendGuard } from './ai/guard.js';
-import { authenticate, linkDevice, refresh, revokeDevice } from './auth.js';
+import { authenticate, linkDevice, refresh, revokeDevice, setPushToken } from './auth.js';
 import { applyPending, capture, type CaptureDeps } from './capture.js';
 import { applyClientOps, recordChangeSet, undo, writeItem } from './items.js';
 import type { MailClient } from './mailClient.js';
@@ -94,7 +94,7 @@ async function routeAuthed(method: string, route: string, req: Req, d: ApiDeps, 
 
   if (method === 'POST' && route === 'devices/push-token') {
     const b = z.object({ token: z.string().regex(/^ExponentPushToken\[[A-Za-z0-9_-]+\]$/) }).parse(await req.json());
-    await d.store.putDevice({ ...device, pushToken: b.token });
+    await setPushToken(d.store, device, b.token);
     return ok({ ok: true });
   }
   if (method === 'POST' && parts[0] === 'devices' && parts[2] === 'revoke') {

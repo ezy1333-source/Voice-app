@@ -25,6 +25,25 @@ function issue(device: Device, pepper: string): { device: Device; tokens: Tokens
   return { device: d, tokens: { deviceId: d.id, accessToken, refreshToken, accessExpires: d.accessExpires } };
 }
 
+const MAX_TRIES = 5;
+
+/**
+ * Saves a change to a device without overwriting anything written at the same moment.
+ * If the device changed since it was read, it is read again and `change` runs again,
+ * so its checks (for example "is this phone revoked?") always see the latest state.
+ * `change` returns the updated device, or throws to refuse.
+ */
+export async function updateDevice(store: Store, first: Device, change: (d: Device) => Device): Promise<Device> {
+  let d: Device | null = first;
+  for (let i = 0; i < MAX_TRIES; i++) {
+    if (!d) throw new AppError('unauthorized', 401);
+    const next = change(d);
+    if (await store.replaceDevice(next)) return next;
+    d = await store.getDevice(first.id);
+  }
+  throw new AppError('busy', 503, 'Please try again in a moment.');
+}
+
 /** Trades the one-time link code from the Google sign-in for a new device pass. */
 export async function linkDevice(store: Store, pepper: string, code: string, deviceName: string, appNonce: string): Promise<Tokens> {
   if (!code) throw new AppError('bad_request');
@@ -45,18 +64,24 @@ export async function linkDevice(store: Store, pepper: string, code: string, dev
     revoked: false,
   };
   const { device, tokens } = issue(base, pepper);
-  await store.putDevice(device);
+  await store.createDevice(device);
   return tokens;
 }
 
 export async function refresh(store: Store, pepper: string, refreshToken: string): Promise<Tokens> {
-  const d = await store.findDeviceByRefreshHash(hashToken(refreshToken || '-', pepper));
-  if (!d) throw new AppError('unauthorized', 401);
-  if (d.revoked) throw new AppError('device_revoked', 401);
-  if (d.refreshExpires < nowIso()) throw new AppError('signin_expired', 401, 'Please sign in again.');
-  const { device, tokens } = issue(d, pepper);
-  await store.putDevice(device);
-  return tokens;
+  const hash = hashToken(refreshToken || '-', pepper);
+  const found = await store.findDeviceByRefreshHash(hash);
+  if (!found) throw new AppError('unauthorized', 401);
+  let tokens: Tokens | undefined;
+  await updateDevice(store, found, d => {
+    if (d.revoked) throw new AppError('device_revoked', 401);
+    if (d.refreshHash !== hash) throw new AppError('unauthorized', 401); // already used by another renewal
+    if (d.refreshExpires < nowIso()) throw new AppError('signin_expired', 401, 'Please sign in again.');
+    const issued = issue(d, pepper);
+    tokens = issued.tokens;
+    return issued.device;
+  });
+  return tokens!;
 }
 
 export async function authenticate(store: Store, pepper: string, authHeader: string | null): Promise<Device> {
@@ -67,7 +92,14 @@ export async function authenticate(store: Store, pepper: string, authHeader: str
   if (d.revoked) throw new AppError('device_revoked', 401);
   if (d.accessExpires < nowIso()) throw new AppError('token_expired', 401);
   // Note when the phone last checked in, at most once a minute.
-  if (Date.parse(d.lastSeen) < Date.now() - 60_000) await store.putDevice({ ...d, lastSeen: nowIso() });
+  if (Date.parse(d.lastSeen) < Date.now() - 60_000) {
+    const hash = d.accessHash;
+    return updateDevice(store, d, cur => {
+      if (cur.revoked) throw new AppError('device_revoked', 401);
+      if (cur.accessHash !== hash) throw new AppError('unauthorized', 401);
+      return { ...cur, lastSeen: nowIso() };
+    });
+  }
   return d;
 }
 
@@ -75,6 +107,14 @@ export async function revokeDevice(store: Store, id: string) {
   const d = await store.getDevice(id);
   if (!d) throw new AppError('not_found', 404);
   // The token hashes are kept so the phone is told "revoked" (and erases its copy), not just "unauthorized".
-  await store.putDevice({ ...d, revoked: true, pushToken: undefined });
+  // updateDevice retries on a conflict, so a renewal running at the same moment can never undo this.
+  await updateDevice(store, d, cur => ({ ...cur, revoked: true, pushToken: undefined }));
   await store.addAudit({ id: newId(), type: 'device_revoked', detail: { deviceId: id }, at: nowIso() });
+}
+
+export async function setPushToken(store: Store, device: Device, token: string) {
+  await updateDevice(store, device, cur => {
+    if (cur.revoked) throw new AppError('device_revoked', 401);
+    return { ...cur, pushToken: token };
+  });
 }
