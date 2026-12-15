@@ -10,20 +10,7 @@ export interface AIProvider {
   complete(req: { model: string; system: string; user: string; maxTokens: number }): Promise<Completion>;
 }
 
-// Dollars per million tokens, from the provider's published price list.
-// Unknown models are charged at the highest listed price so the cap stays safe.
-export const PRICES: Record<string, { in: number; out: number }> = {
-  'claude-haiku-5-5': { in: 0.1, out: 0.5 },
-  'claude-sonnet-5-5': { in: 2, out: 10 },
-};
-
-export function costUsd(model: string, inputTokens: number, outputTokens: number) {
-  // Haiku 5.5 prompts over 100,000 tokens cost five times more. Our prompts stay far below that,
-  // but the guard counts it correctly anyway.
-  let p = PRICES[model] ?? { in: 2, out: 10 };
-  if (model === 'claude-haiku-5-5' && inputTokens > 100_000) p = { in: 0.5, out: 2.5 };
-  return (inputTokens * p.in + outputTokens * p.out) / 1_000_000;
-}
+export { costUsd, DEFAULT_PRICES, parsePrices, type Price, type Prices } from '../../shared/prices.js';
 
 export class AnthropicProvider implements AIProvider {
   readonly name = 'anthropic';

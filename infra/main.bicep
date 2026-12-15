@@ -40,6 +40,16 @@ param monthlyBudgetUsd int = 25
 @description('Monthly AI spending cap in US dollars, enforced by the server.')
 param aiMonthlyCapUsd int = 10
 
+@description('AI models. Change them here (or in deploy.config.json) without a code change.')
+param aiFastModel string = 'claude-haiku-5-5'
+param aiSmartModel string = 'claude-sonnet-5-5'
+
+@description('AI prices in US dollars per million tokens, used for the spending cap. Check them against Anthropic\'s pricing page.')
+param aiPrices object = {
+  'claude-haiku-5-5': { in: json('0.1'), out: json('0.5'), longOver: 100000, longIn: json('0.5'), longOut: json('2.5') }
+  'claude-sonnet-5-5': { in: 2, out: 10 }
+}
+
 param dailyCaptureLimit int = 300
 param defaultTimeZone string = 'America/New_York'
 
@@ -312,8 +322,9 @@ resource apiApp 'Microsoft.Web/sites@2024-04-01' = {
       appSettings: concat(sharedSettings, [
         { name: 'MAIL_BASE_URL', value: 'https://${mailHost}' }
         { name: 'AI_PROVIDER', value: 'anthropic' }
-        { name: 'AI_FAST_MODEL', value: 'claude-haiku-5-5' }
-        { name: 'AI_SMART_MODEL', value: 'claude-sonnet-5-5' }
+        { name: 'AI_FAST_MODEL', value: aiFastModel }
+        { name: 'AI_SMART_MODEL', value: aiSmartModel }
+        { name: 'AI_PRICES', value: string(aiPrices) }
         { name: 'AI_MONTHLY_CAP_USD', value: string(aiMonthlyCapUsd) }
         { name: 'DAILY_CAPTURE_LIMIT', value: string(dailyCaptureLimit) }
         { name: 'EXPORT_STORAGE_URL', value: storage.properties.primaryEndpoints.blob }

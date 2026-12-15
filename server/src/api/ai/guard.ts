@@ -1,6 +1,7 @@
 import type { Store } from '../../shared/store.js';
 import { AppError, day, month, newId, nowIso } from '../../shared/util.js';
-import { costUsd, type AIProvider, type Completion } from './provider.js';
+import { costUsd, DEFAULT_PRICES, type Prices } from '../../shared/prices.js';
+import type { AIProvider, Completion } from './provider.js';
 
 // Every AI call goes through here. It refuses calls once the monthly cap is
 // reached, counts the cost of every call, and tells the owner (once) when AI
@@ -13,6 +14,7 @@ export class SpendGuard {
     private capUsd: number,
     private dailyCallLimit: number,
     private notify: (event: 'spending_paused') => Promise<void>,
+    private prices: Prices = DEFAULT_PRICES,
   ) {}
 
   async status() {
@@ -26,9 +28,9 @@ export class SpendGuard {
    * is never smaller than a byte, so real prompts use far fewer, even in Hebrew),
    * plus a little for message framing, plus the full output allowance.
    */
-  static worstCaseUsd(req: { model: string; system: string; user: string; maxTokens: number }) {
+  static worstCaseUsd(req: { model: string; system: string; user: string; maxTokens: number }, prices: Prices = DEFAULT_PRICES) {
     const inputTokens = Buffer.byteLength(req.system, 'utf8') + Buffer.byteLength(req.user, 'utf8') + 100;
-    return costUsd(req.model, inputTokens, req.maxTokens);
+    return costUsd(req.model, inputTokens, req.maxTokens, prices);
   }
 
   async complete(req: { model: string; system: string; user: string; maxTokens: number }): Promise<Completion> {
@@ -38,7 +40,7 @@ export class SpendGuard {
 
     // 1. Reserve the worst-case cost first. Adding is atomic, so calls running at the
     //    same moment each see the others' reservations and together never pass the cap.
-    const reserve = SpendGuard.worstCaseUsd(req);
+    const reserve = SpendGuard.worstCaseUsd(req, this.prices);
     const reserved = await this.store.addUsage(m, 0, 0, reserve, 0);
     if (reserved.costUsd > this.capUsd) {
       await this.store.addUsage(m, 0, 0, -reserve, 0);
@@ -62,7 +64,7 @@ export class SpendGuard {
       await this.store.addUsage(d, 0, 0, 0, -1);
       throw e;
     }
-    const cost = costUsd(out.model, out.inputTokens, out.outputTokens);
+    const cost = costUsd(out.model, out.inputTokens, out.outputTokens, this.prices);
     const after = await this.store.addUsage(m, out.inputTokens, out.outputTokens, cost - reserve, 1);
     await this.store.addUsage(d, out.inputTokens, out.outputTokens, cost, 0);
     if (after.costUsd >= this.capUsd) await this.pausedOnce();

@@ -21,7 +21,9 @@ function getDeps(): ApiDeps {
   const secrets = new KeyVaultSecrets(config.keyVaultUrl(), API_SECRETS);
   if (config.aiProvider() !== 'anthropic') throw new Error('unsupported_ai_provider');
   const provider = new AnthropicProvider(() => secrets.get(SECRET.anthropicKey));
-  const ai = new SpendGuard(store, provider, config.monthlyCapUsd(), config.dailyCaptureLimit(), e => notifyOwner(store, e));
+  const prices = config.aiPrices();
+  if (process.env.AI_PRICES && !prices.fromSettings) log.error({ event: 'ai_prices_invalid_using_defaults' });
+  const ai = new SpendGuard(store, provider, config.monthlyCapUsd(), config.dailyCaptureLimit(), e => notifyOwner(store, e), prices.prices);
   deps = {
     store,
     ai,

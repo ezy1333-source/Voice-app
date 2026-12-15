@@ -9,6 +9,21 @@
   "alertEmail": "you@example.com",
   "monthlyBudgetUsd": 25,
   "aiMonthlyCapUsd": 10,
+  "aiFastModel": "claude-haiku-5-5",
+  "aiSmartModel": "claude-sonnet-5-5",
+  "aiPrices": {
+    "claude-haiku-5-5": {
+      "in": 0.1,
+      "out": 0.5,
+      "longOver": 100000,
+      "longIn": 0.5,
+      "longOut": 2.5
+    },
+    "claude-sonnet-5-5": {
+      "in": 2,
+      "out": 10
+    }
+  },
   "dailyCaptureLimit": 300,
   "defaultTimeZone": "America/New_York"
 }

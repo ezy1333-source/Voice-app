@@ -1,3 +1,4 @@
+import { DEFAULT_PRICES, parsePrices, type Prices } from './prices.js';
 // Settings come from the Function app's environment (set by infra/main.bicep).
 // Secrets are never in settings: they are read from Key Vault at runtime.
 
@@ -7,6 +8,12 @@ function need(name: string): string {
   return v;
 }
 const opt = (name: string, fallback: string) => process.env[name] || fallback;
+
+/** AI_PRICES (JSON, dollars per million tokens) or, if it is missing or wrong, the built-in defaults. */
+function aiPrices(): { prices: Prices; fromSettings: boolean } {
+  const parsed = parsePrices(process.env.AI_PRICES);
+  return parsed ? { prices: parsed, fromSettings: true } : { prices: DEFAULT_PRICES, fromSettings: false };
+}
 
 export const config = {
   cosmosEndpoint: () => need('COSMOS_ENDPOINT'),
@@ -23,6 +30,7 @@ export const config = {
   aiProvider: () => opt('AI_PROVIDER', 'anthropic'),
   aiFastModel: () => opt('AI_FAST_MODEL', 'claude-haiku-5-5'),
   aiSmartModel: () => opt('AI_SMART_MODEL', 'claude-sonnet-5-5'),
+  aiPrices,
   monthlyCapUsd: () => Number(opt('AI_MONTHLY_CAP_USD', '10')),
   dailyCaptureLimit: () => Number(opt('DAILY_CAPTURE_LIMIT', '300')),
   defaultTimeZone: () => opt('DEFAULT_TIME_ZONE', 'America/New_York'),
